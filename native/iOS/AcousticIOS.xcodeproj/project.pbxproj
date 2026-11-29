@@ -12,6 +12,7 @@
 			developmentRegion = en;
 			knownRegions = (en, ja, Base);
 			mainGroup = A10000000000000000000003;
+			packageReferences = (A10000000000000000000020);
 			productRefGroup = A10000000000000000000004;
 			projectDirPath = "";
 			projectRoot = "";
@@ -25,7 +26,7 @@
 		};
 		A10000000000000000000003 /* Main group */ = {
 			isa = PBXGroup;
-			children = (A10000000000000000000006, A10000000000000000000007, A10000000000000000000004);
+			children = (A10000000000000000000006, A10000000000000000000018, A1000000000000000000001A, A1000000000000000000001C, A1000000000000000000001E, A10000000000000000000007, A10000000000000000000027, A10000000000000000000004);
 			sourceTree = "<group>";
 		};
 		A10000000000000000000004 /* Products */ = {
@@ -41,6 +42,7 @@
 			buildRules = ();
 			dependencies = ();
 			name = AcousticIOS;
+			packageProductDependencies = (A10000000000000000000021, A10000000000000000000023, A10000000000000000000025);
 			productName = AcousticIOS;
 			productReference = A10000000000000000000008;
 			productType = "com.apple.product-type.application";
@@ -50,6 +52,57 @@
 			lastKnownFileType = sourcecode.swift;
 			path = AcousticIOSApp.swift;
 			sourceTree = "<group>";
+		};
+		A10000000000000000000018 /* DisplayLab.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DisplayLab.swift;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000019 /* DisplayLab.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A10000000000000000000018;
+		};
+		A1000000000000000000001A /* DisplayCapture.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DisplayCapture.swift;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000001B /* DisplayCapture.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1000000000000000000001A;
+		};
+		A1000000000000000000001C /* Devices.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Devices.swift;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000001D /* Devices.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1000000000000000000001C;
+		};
+		A1000000000000000000001E /* WebBridge.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = WebBridge.swift;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000001F /* WebBridge.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1000000000000000000001E;
+		};
+		A10000000000000000000027 /* dist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			name = dist;
+			path = ../../dist;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000028 /* dist in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = A10000000000000000000027;
 		};
 		A10000000000000000000007 /* Info.plist */ = {
 			isa = PBXFileReference;
@@ -70,12 +123,12 @@
 		};
 		A10000000000000000000010 /* Debug project settings */ = {
 			isa = XCBuildConfiguration;
-			buildSettings = { CLANG_ENABLE_MODULES = YES; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; };
+			buildSettings = { CLANG_ENABLE_MODULES = YES; ONLY_ACTIVE_ARCH = YES; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 27.0; };
 			name = Debug;
 		};
 		A10000000000000000000011 /* Release project settings */ = {
 			isa = XCBuildConfiguration;
-			buildSettings = { CLANG_ENABLE_MODULES = YES; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; };
+			buildSettings = { CLANG_ENABLE_MODULES = YES; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 27.0; };
 			name = Release;
 		};
 		A10000000000000000000012 /* AcousticIOS build settings */ = {
@@ -115,11 +168,18 @@
 		A10000000000000000000015 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A10000000000000000000009);
+			files = (A10000000000000000000009, A10000000000000000000019, A1000000000000000000001B, A1000000000000000000001D, A1000000000000000000001F);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A10000000000000000000016 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000017 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000016 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000022, A10000000000000000000024, A10000000000000000000026); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000020 /* Local package */ = { isa = XCLocalSwiftPackageReference; relativePath = ..; };
+		A10000000000000000000021 /* AcousticTransport */ = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000020; productName = AcousticTransport; };
+		A10000000000000000000022 /* AcousticTransport in Frameworks */ = { isa = PBXBuildFile; productRef = A10000000000000000000021; };
+		A10000000000000000000023 /* DisplayCore */ = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000020; productName = DisplayCore; };
+		A10000000000000000000024 /* DisplayCore in Frameworks */ = { isa = PBXBuildFile; productRef = A10000000000000000000023; };
+		A10000000000000000000025 /* DenonControl */ = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000020; productName = DenonControl; };
+		A10000000000000000000026 /* DenonControl in Frameworks */ = { isa = PBXBuildFile; productRef = A10000000000000000000025; };
+		A10000000000000000000017 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000028); runOnlyForDeploymentPostprocessing = 0; };
 	};
 	rootObject = A10000000000000000000001;
 }

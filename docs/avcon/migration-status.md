@@ -1,5 +1,7 @@
 # avcon移植対応表
 
+> 2026-11-29: Supabaseを撤去した。以下のSupabase関連の記述は当時の状況。現在の構成は[architecture.md](../architecture.md)。
+
 原本コミット: `dd8dc8a5ea09ed03b7548bc931305ad324875d17`
 
 原本・Git bundle・採取データは非公開の `.local/avcon-original/` に保全。bundle verify成功。

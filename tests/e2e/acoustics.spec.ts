@@ -149,7 +149,7 @@ test("rejects malformed responses and never fabricates measurements", async ({
   ).toBeVisible();
 });
 
-test("AVR tab explains Mac setup without inventing a connected receiver", async ({
+test("AVR tab explains how to connect without inventing a connected receiver", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -160,7 +160,7 @@ test("AVR tab explains Mac setup without inventing a connected receiver", async 
     page.getByRole("heading", { name: "AVR Control" })
   ).toBeVisible();
   await expect(
-    page.getByText(/Mac Companionの「AVR \/ HomeKit」/)
+    page.getByText(/iPhoneアプリの「機器」でAVRに接続すると/)
   ).toBeVisible();
   expect(
     await page.evaluate(

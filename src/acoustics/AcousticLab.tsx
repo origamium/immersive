@@ -1,10 +1,8 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   lazy,
   Suspense,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -16,17 +14,8 @@ import {
   smooth,
 } from "./analysis";
 import { ImpulseChart, ResponseChart, Waterfall } from "./Charts";
-import { ConnectionPanel } from "./ConnectionPanel";
 import { captureWav, Recorder } from "./capture";
-import {
-  cloudDevices,
-  ensureWorkspace,
-  fetchResults,
-  makeCloud,
-  syncCapture,
-  syncResult,
-  uploadFile,
-} from "./cloud";
+import { DevicesPanel } from "./DevicesPanel";
 import { initialContext } from "./defaults";
 import {
   download,
@@ -35,6 +24,7 @@ import {
   restoreBackup,
   resultCSV,
 } from "./export";
+import { impulseResult } from "./impulse";
 import {
   getLocal,
   localCaptures,
@@ -48,6 +38,12 @@ import {
 import { MicrophoneNotice } from "./MicrophoneNotice";
 import { runMeasurement } from "./measurement";
 import { isSM58, microphoneQuality } from "./microphones";
+import {
+  hasNative,
+  type LinkEndpoint,
+  native,
+  type StimulusRecord,
+} from "./native";
 import { ObservationsPanel } from "./ObservationsPanel";
 import { isIOSCaptureHost } from "./platform";
 import { RepeatabilityPanel } from "./RepeatabilityPanel";
@@ -57,7 +53,6 @@ import { StimulusPanel } from "./StimulusPanel";
 import type {
   AmbientObservation,
   AnalysisResult,
-  CloudDevice,
   Experiment,
   LocalCapture,
   MeasurementContext,
@@ -123,12 +118,8 @@ export function AcousticLab() {
     [busy, setBusy] = useState(false),
     [recording, setRecording] = useState(false),
     [level, setLevel] = useState(-160);
-  const [url, setURL] = useState(import.meta.env.VITE_SUPABASE_URL ?? ""),
-    [publicKey, setPublicKey] = useState(
-      import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? ""
-    );
-  const [workspace, setWorkspace] = useState(""),
-    [devices, setDevices] = useState<CloudDevice[]>([]),
+  const [endpoints, setEndpoints] = useState<LinkEndpoint[]>([]),
+    [stimuli, setStimuli] = useState<StimulusRecord[]>([]),
     [target, setTarget] = useState(""),
     [inputId, setInputId] = useState(""),
     [inputs, setInputs] = useState<MediaDeviceInfo[]>([]),
@@ -139,14 +130,6 @@ export function AcousticLab() {
     [search, setSearch] = useState("");
   const abort = useRef<AbortController | null>(null),
     manual = useRef<Recorder | null>(null);
-  const client = useMemo<SupabaseClient | null>(() => {
-    if (!url || !publicKey) return null;
-    try {
-      return makeCloud(url, publicKey);
-    } catch {
-      return null;
-    }
-  }, [url, publicKey]);
   const refreshLocal = useCallback(async () => {
     const [r, c, e, o] = await Promise.all([
       localResults(),
@@ -165,55 +148,21 @@ export function AcousticLab() {
   }, []);
   const refresh = useCallback(async () => {
     await refreshLocal();
-    if (!client) {
-      setWorkspace("");
-      setDevices([]);
-      return;
-    }
-    const auth = await client.auth.getSession();
-    if (!auth.data.session) {
-      setWorkspace("");
-      setDevices([]);
-      return;
-    }
-    const w = await ensureWorkspace(client);
-    setWorkspace(w);
-    const [d, r, history] = await Promise.all([
-      cloudDevices(client, w),
-      fetchResults(client, w),
-      client
-        .from("experiments")
-        .select("data")
-        .eq("workspace_id", w)
-        .order("created_at", { ascending: false })
-        .limit(1000),
+    if (!hasNative()) return;
+    const [e, st] = await Promise.all([
+      native<LinkEndpoint[]>("link.endpoints"),
+      native<StimulusRecord[]>("stimulus.list"),
     ]);
-    if (history.error) throw history.error;
-    setDevices(d);
-    await Promise.all(
-      r.map((result) => putLocal("results", result.id, result))
-    );
-    await Promise.all(
-      (history.data ?? []).map(({ data }) =>
-        putLocal("experiments", data.id, data)
-      )
-    );
-    await refreshLocal();
-  }, [client, refreshLocal]);
+    setEndpoints(e);
+    setStimuli(st);
+  }, [refreshLocal]);
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const [c, cloud] = await Promise.all([
-          getLocal<MeasurementContext>("settings", "context"),
-          getLocal<{ url: string; key: string }>("settings", "cloud"),
-        ]);
+        const c = await getLocal<MeasurementContext>("settings", "context");
         if (!active) return;
         if (c) setContext(c);
-        if (cloud) {
-          setURL(cloud.url);
-          setPublicKey(cloud.key);
-        }
         await refreshLocal();
         await recoverCaptures();
         await refreshLocal();
@@ -242,31 +191,13 @@ export function AcousticLab() {
   }, [context, iosCaptureHost]);
   useEffect(() => {
     void refresh().catch((e) => setError(message(e)));
-    if (!client) return;
-    const { data } = client.auth.onAuthStateChange(() => {
-      setTimeout(() => {
-        void refresh().catch((e) => setError(message(e)));
-      }, 0);
-    });
-    return () => data.subscription.unsubscribe();
-  }, [client, refresh]);
-  useEffect(() => {
-    if (!client || !workspace) return;
-    const channel = client
-      .channel(`acoustic:${workspace}`, { config: { private: true } })
-      .on("broadcast", { event: "changed" }, () => {
-        void refresh().catch((e) => setError(message(e)));
-      })
-      .subscribe();
+    if (!hasNative()) return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible" && !recording)
         void refresh().catch(() => {});
-    }, 15000);
-    return () => {
-      clearInterval(timer);
-      void client.removeChannel(channel);
-    };
-  }, [client, workspace, refresh, recording]);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [refresh, recording]);
   useEffect(
     () => () => {
       abort.current?.abort();
@@ -286,22 +217,12 @@ export function AcousticLab() {
   };
   const result = results.find((r) => r.id === selected),
     comparison = results.find((r) => r.id === compareId);
-  const usableDevices = devices.filter(
-    (d) =>
-      !d.revoked_at &&
-      d.kind === (context.profile.route === "apple-tv" ? "tv" : "mac")
-  );
-  const requireCloud = () => {
-    if (!client || !workspace)
-      throw new Error("接続タブでSupabaseにログインしてください");
-    return { client, workspace };
-  };
+  const usableDevices = endpoints.filter((d) => d.paired);
   const saveResult = async (r: AnalysisResult) => {
     await putLocal("results", r.id, r);
     setSelected(r.id);
     setTab("解析");
     await refreshLocal();
-    if (client && workspace) await syncResult(client, workspace, r);
   };
   const importResponse = async (file: File) => {
     if (file.size > 20 * 1024 * 1024)
@@ -336,17 +257,13 @@ export function AcousticLab() {
   };
   const start = () =>
     task(async () => {
-      const cloud = requireCloud();
       const controller = new AbortController();
       abort.current = controller;
       setRecording(true);
       try {
         await runMeasurement({
-          ...cloud,
-          target,
+          endpoint: target,
           context,
-          url,
-          key: publicKey,
           inputId,
           assetId,
           validationOnly,
@@ -355,6 +272,11 @@ export function AcousticLab() {
           onLevel: setLevel,
           onCapture: () => {
             void refreshLocal();
+          },
+          onResult: async (r) => {
+            await putLocal("results", r.id, r);
+            setSelected(r.id);
+            await refreshLocal();
           },
         });
       } finally {
@@ -432,8 +354,8 @@ export function AcousticLab() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <span className={`connection-dot ${workspace ? "online" : ""}`} />
-          {workspace ? "Cloud connected" : "Local storage"}
+          <span className="connection-dot" />
+          Local storage
           <p>
             7.1.6 room study
             <br />
@@ -573,7 +495,7 @@ export function AcousticLab() {
                       value={target}
                       onChange={(e) => setTarget(e.target.value)}
                     >
-                      <option value="">接続済み端末を選択</option>
+                      <option value="">ペアリング済みのApple TVを選択</option>
                       {usableDevices.map((d) => (
                         <option key={d.id} value={d.id}>
                           {d.name}
@@ -626,11 +548,26 @@ export function AcousticLab() {
                   {context.profile.route === "apple-tv" && (
                     <>
                       <label>
-                        検証済みアセットID
-                        <input
+                        再生する素材
+                        <select
+                          disabled={recording}
                           value={assetId}
                           onChange={(e) => setAssetId(e.target.value)}
-                        />
+                        >
+                          <option value="">素材を選択</option>
+                          {stimuli
+                            .filter(
+                              (s) => s.context.speakerId === context.speakerId
+                            )
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.filename} ·{" "}
+                                {s.channelMappingVerified
+                                  ? "検証済み"
+                                  : "未検証"}
+                              </option>
+                            ))}
+                        </select>
                       </label>
                       <label className="checkbox-label">
                         <input
@@ -744,18 +681,19 @@ export function AcousticLab() {
                         const f = e.target.files?.[0];
                         if (f)
                           task(async () => {
-                            const cloud = requireCloud();
-                            await uploadFile(
-                              cloud.client,
-                              cloud.workspace,
-                              context,
-                              f,
-                              "impulse",
-                              url,
-                              publicKey,
-                              (p) => setStatus(`IRを保存中 ${p.toFixed(0)}%`)
+                            if (f.size > 512 * 1024 * 1024)
+                              throw new Error(
+                                "IRファイルは512 MiB以下にしてください"
+                              );
+                            const bytes = await f.arrayBuffer();
+                            await saveResult(
+                              impulseResult(
+                                f.name,
+                                bytes,
+                                await sha256(bytes),
+                                context
+                              )
                             );
-                            setStatus("IRを保存しました · Macで解析待ち");
                           });
                         e.target.value = "";
                       }}
@@ -1006,23 +944,6 @@ export function AcousticLab() {
                     >
                       この条件で再測定
                     </button>
-                    <button
-                      type="button"
-                      disabled={!workspace || busy}
-                      onClick={() =>
-                        task(async () => {
-                          const cloud = requireCloud();
-                          await syncResult(
-                            cloud.client,
-                            cloud.workspace,
-                            result
-                          );
-                          setStatus("結果をクラウドに保存しました");
-                        })
-                      }
-                    >
-                      クラウドに保存
-                    </button>
                   </div>
                 </>
               ) : (
@@ -1162,16 +1083,6 @@ export function AcousticLab() {
                             createdAt: new Date().toISOString(),
                           };
                           await putLocal("experiments", e.id, e);
-                          if (client && workspace) {
-                            const { error } = await client
-                              .from("experiments")
-                              .insert({
-                                id: e.id,
-                                workspace_id: workspace,
-                                data: e,
-                              });
-                            if (error) throw error;
-                          }
                           await refreshLocal();
                         })
                       }
@@ -1315,8 +1226,8 @@ export function AcousticLab() {
                         WAV
                       </button>
                       {c.purpose === "sweep" &&
-                        c.analysisOwner === "browser" &&
-                        c.status === "complete" && (
+                        (c.status === "complete" ||
+                          c.status === "uploaded") && (
                           <button
                             type="button"
                             disabled={busy}
@@ -1345,39 +1256,9 @@ export function AcousticLab() {
                             原音から再解析
                           </button>
                         )}
-                      <button
-                        type="button"
-                        disabled={
-                          busy ||
-                          !workspace ||
-                          c.status === "uploaded" ||
-                          c.status === "recording" ||
-                          c.analysisOwner === "browser" ||
-                          c.purpose === "ambient" ||
-                          c.purpose === "manual"
-                        }
-                        onClick={() =>
-                          task(async () => {
-                            const cloud = requireCloud();
-                            await syncCapture(
-                              cloud.client,
-                              cloud.workspace,
-                              c,
-                              url,
-                              publicKey,
-                              (p) => setStatus(`保存中 ${p.toFixed(0)}%`)
-                            );
-                            await refreshLocal();
-                          })
-                        }
-                      >
-                        保存 / 再開
-                      </button>
-                      {c.analysisOwner === "browser" && (
-                        <small className="muted">
-                          原音はこのブラウザー／WAV／ZIPへ保存
-                        </small>
-                      )}
+                      <small className="muted">
+                        原音はこの端末／WAV／ZIPへ保存
+                      </small>
                     </div>
                   </div>
                 ))}
@@ -1410,7 +1291,7 @@ export function AcousticLab() {
               <section className="panel">
                 <h2>バックアップ</h2>
                 <p className="muted">
-                  このブラウザーの結果・原音・改善ログをSHA-256付きZIPに保存します。クラウド全体のバックアップはMacのbackupコマンドを使ってください。
+                  この端末の結果・原音・改善ログをSHA-256付きZIPに保存します。端末を失うとデータも失うので、定期的に書き出してください。
                 </p>
                 <div className="actions">
                   <button
@@ -1445,41 +1326,13 @@ export function AcousticLab() {
           )}
           {tab === "AVR" && (
             <Suspense fallback={<p>AVRを読み込み中…</p>}>
-              <AvrPanel
-                client={client}
-                workspace={workspace}
-                context={context}
-                onChange={setContext}
-              />
+              <AvrPanel context={context} onChange={setContext} />
             </Suspense>
           )}
           {tab === "接続" && (
             <>
-              <ConnectionPanel
-                client={client}
-                workspace={workspace}
-                devices={devices}
-                url={url}
-                publicKey={publicKey}
-                refresh={refresh}
-                task={task}
-                configure={(u, k) =>
-                  task(async () => {
-                    makeCloud(u, k);
-                    await putLocal("settings", "cloud", { url: u, key: k });
-                    setURL(u);
-                    setPublicKey(k);
-                  })
-                }
-              />
-              <StimulusPanel
-                client={client}
-                workspace={workspace}
-                context={context}
-                url={url}
-                publicKey={publicKey}
-                task={task}
-              />
+              <DevicesPanel endpoints={endpoints} />
+              <StimulusPanel context={context} task={task} />
             </>
           )}
         </main>

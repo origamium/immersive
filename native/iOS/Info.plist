@@ -4,6 +4,8 @@
 <dict>
   <key>CFBundleDisplayName</key>
   <string>Acoustic Lab</string>
+  <key>CFBundleExecutable</key>
+  <string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleIdentifier</key>
   <string>app.immersive.acoustic.ios</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -20,6 +22,19 @@
   <string>public.app-category.utilities</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
+  <key>NSCameraUsageDescription</key>
+  <string>ディスプレイのテストパターンの撮影と、Apple TVのペアリングコードの読み取りにカメラを使います。</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_immersivelab._tcp</string>
+  </array>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>同じネットワークのApple TVとAVRを測定に使うために接続します。</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>部屋の音響測定と暗騒音の記録にマイクを使用します。</string>
   <key>UILaunchScreen</key>

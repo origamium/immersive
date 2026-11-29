@@ -1,14 +1,13 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { download } from "../acoustics/export";
+import { hasNative } from "../acoustics/native";
 import type { MeasurementContext } from "../acoustics/types";
 import {
   avrFresh,
-  CloudAvrClient,
   LocalAvrClient,
+  NativeAvrClient,
   type Receiver,
   type ReceiverObservation,
-  type ReceiverSnapshot,
 } from "./client";
 import "./avr.css";
 const describe = (error: unknown) =>
@@ -17,13 +16,9 @@ const describe = (error: unknown) =>
     : String(error);
 const floor = new Set(["FL", "FR", "C", "SL", "SR", "SBL", "SBR"]);
 export function AvrPanel({
-  client,
-  workspace,
   context,
   onChange,
 }: {
-  client: SupabaseClient | null;
-  workspace: string;
   context: MeasurementContext;
   onChange: (context: MeasurementContext) => void;
 }) {
@@ -34,10 +29,10 @@ export function AvrPanel({
     () =>
       localToken
         ? new LocalAvrClient("http://127.0.0.1:8765", localToken)
-        : client && workspace
-          ? new CloudAvrClient(client, workspace)
+        : hasNative()
+          ? new NativeAvrClient()
           : null,
-    [client, workspace, localToken]
+    [localToken]
   );
   const [receivers, setReceivers] = useState<Receiver[]>([]),
     [selected, setSelected] = useState(context.avrBinding?.receiverId ?? "");
@@ -52,20 +47,6 @@ export function AvrPanel({
     [raw, setRaw] = useState("");
   const [resolve, setResolve] = useState(false),
     [reset, setReset] = useState(false);
-  const [snapshots, setSnapshots] = useState<ReceiverSnapshot[]>([]);
-  useEffect(() => setSnapshots([]), [selected, avr]);
-  async function loadSnapshots() {
-    if (!(avr instanceof CloudAvrClient)) return;
-    try { setSnapshots(await avr.snapshots(selected)); }
-    catch (error) { setStatus(describe(error)); }
-  }
-  async function downloadSnapshot(snapshot: ReceiverSnapshot) {
-    if (!(avr instanceof CloudAvrClient)) return;
-    try {
-      download(`avr-snapshot-${snapshot.id}.json`, await avr.snapshotFile(selected, snapshot));
-      setStatus("SHA-256を検証し、診断原本を出力しました");
-    } catch (error) { setStatus(describe(error)); }
-  }
   const refresh = useCallback(async () => {
     if (avr && selected) setObservation(await avr.observation(selected));
   }, [avr, selected]);
@@ -191,8 +172,7 @@ export function AvrPanel({
       <section className="panel">
         <h2>AVR Control</h2>
         <p>
-          接続タブでログインし、Mac Companionの「AVR /
-          HomeKit」でクラウド操作を開始してください。
+          iPhoneアプリの「機器」でAVRに接続すると、ここから操作できます。Mac上のブラウザーでは、下のローカル接続を使います。
         </p>
         {localConnection}
       </section>
@@ -201,7 +181,7 @@ export function AvrPanel({
     <div className="avr-layout">
       <section className="panel">
         <h2>AVR Control</h2>
-        <p>Mac経由で操作し、読み戻した実機状態を測定条件に保存します。</p>
+        <p>実機の状態を読み戻して測定条件に保存します。</p>
         {localConnection}
         <label>
           AVR
@@ -219,12 +199,11 @@ export function AvrPanel({
         </label>
         {!receivers.length && (
           <p>
-            Mac
-            CompanionでAVRのIPを設定し、「クラウド操作を開始」を選択すると表示されます。
+            iPhoneアプリの「機器」、またはMac CompanionでAVRに接続すると表示されます。
           </p>
         )}
         <output className="avr-connection">
-          {fresh ? "Mac接続中" : "オフライン / 状態未取得"}{" "}
+          {fresh ? "接続中" : "オフライン / 状態未取得"}{" "}
           {locked && " · 測定ロック中"} ·{" "}
           {observation
             ? new Date(observation.observed_at).toLocaleTimeString()
@@ -518,7 +497,7 @@ export function AvrPanel({
             <h2>測定条件との対応</h2>
             {localToken && (
               <p>
-                ローカル接続は調整・診断用です。自動測定にはMacのクラウド接続を使用してください。
+                ローカル接続は調整・診断用です。自動測定はiPhoneアプリの「機器」でAVRに接続して行います。
               </p>
             )}
             <label>
@@ -636,7 +615,7 @@ export function AvrPanel({
                 disabled={!fresh || busy || locked}
                 onClick={() => void execute("snapshot")}
               >
-                スナップショットを保存
+                スナップショットを取得
               </button>
               <button
                 type="button"
@@ -651,9 +630,7 @@ export function AvrPanel({
               >
                 状態JSONを出力
               </button>
-              {avr instanceof CloudAvrClient && <button type="button" onClick={() => void loadSnapshots()}>保存済み診断を一覧</button>}
             </div>
-            {snapshots.map(snapshot => <p key={snapshot.id}><button type="button" onClick={() => void downloadSnapshot(snapshot)}>{new Date(snapshot.created_at).toLocaleString()} の診断原本を出力</button></p>)}
             {raw && <pre className="avr-raw">{raw}</pre>}
           </section>
         </>

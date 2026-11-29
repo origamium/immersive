@@ -75,7 +75,7 @@ export interface MeasurementContext {
     sampleRate: number;
   };
   acquisition?: {
-    mode: "browser" | "cloud";
+    mode: "browser" | "endpoint";
     outputDeviceId?: string;
     outputLabel?: string;
     /** Playback channel, numbered from 1. */
@@ -91,19 +91,6 @@ export interface MeasurementContext {
     autoGainControl: boolean | null;
     noiseSuppression: boolean | null;
   };
-}
-export interface DeviceCapabilities {
-  schemaVersion: 1;
-  deviceId: string;
-  name: string;
-  platform: string;
-  requestedRate: number | null;
-  actualRate: number | null;
-  channels: number;
-  physicalBits: number | null;
-  supportedRates: number[];
-  verification: "specification" | "api" | "hardware";
-  notes: string[];
 }
 export interface DecayMetric {
   hz: number;
@@ -166,48 +153,14 @@ export interface Experiment {
 export interface LocalCapture {
   ownerTabId?: string;
   purpose?: "sweep" | "ambient" | "manual";
-  analysisOwner?: "browser" | "cloud";
+  analysisOwner?: "browser";
   id: string;
   createdAt: string;
   context: MeasurementContext;
   sampleRate: number;
   frames: number;
   chunkCount: number;
+  /** "uploaded" appears only in captures from earlier versions that synced to a server; the PCM is still local. */
   status: "recording" | "complete" | "interrupted" | "uploaded";
   reason?: string;
-  cloudSessionId?: string;
-}
-export interface CloudDevice {
-  id: string;
-  name: string;
-  kind: "mac" | "recorder" | "tv";
-  capabilities: DeviceCapabilities | null;
-  last_seen: string | null;
-  revoked_at: string | null;
-}
-export interface MeasurementSession {
-  id: string;
-  workspace_id: string;
-  generation: number;
-  state:
-    | "draft"
-    | "preparing"
-    | "armed"
-    | "playing"
-    | "captured"
-    | "analyzing"
-    | "complete"
-    | "interrupted";
-  context: MeasurementContext;
-}
-export interface PlaybackCommand {
-  id: string;
-  session_id: string;
-  target_device_id: string;
-  generation: number;
-  sequence: number;
-  action: "prepare" | "start" | "stop" | "analyze";
-  expires_at: string;
-  lease_until: string;
-  payload: Record<string, unknown>;
 }
