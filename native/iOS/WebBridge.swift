@@ -48,7 +48,7 @@ import WebKit
             try await hub.push(record, to: endpoint)
             return ["present": true]
         case "avr.available":
-            return AvrHub.shared.running
+            return AvrHub.shared.reachable
         case "avr.request":
             guard let method = body["method"] as? String, ["GET", "POST"].contains(method), let path = body["path"] as? String else {
                 throw TransportError.message("不正なAVR操作です")

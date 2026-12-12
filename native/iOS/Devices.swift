@@ -190,6 +190,9 @@ struct StimulusRecord: Codable, Identifiable, Equatable {
     @Published var fingerprint = UserDefaults.standard.string(forKey: "avrFingerprint") ?? ""
     @Published var trustCertificate = false
     @Published private(set) var running = false
+    @Published private(set) var connecting = false
+    /// False while a connected AVR stops answering the poll.
+    @Published private(set) var reachable = false
     @Published private(set) var status = ""
     private(set) var service: ReceiverService?
     private var poll: Task<Void, Never>?
@@ -214,29 +217,48 @@ struct StimulusRecord: Codable, Identifiable, Equatable {
     }
 
     func start() {
-        do {
-            let host = host.trimmingCharacters(in: .whitespaces)
-            guard !host.isEmpty else { throw TransportError.message("AVRのIPアドレスかホスト名を入力してください") }
-            UserDefaults.standard.set(host, forKey: "avrHost")
-            let pinned = trustCertificate && !fingerprint.isEmpty ? fingerprint : UserDefaults.standard.string(forKey: "avrFingerprint")
-            if let pinned { UserDefaults.standard.set(pinned, forKey: "avrFingerprint") }
-            let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                .appendingPathComponent("Receivers/\(receiverID)", isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let controller = try ReceiverController(client: DenonClient(http: DenonHTTPTransport(host: host, certificateFingerprint: pinned)),
-                                                    journalURL: directory.appendingPathComponent("journal.json"))
-            service = ReceiverService(controller: controller, receiverID: receiverID)
-            running = true
-            status = "AVRに接続しました。最初の通信は読み取りだけです"
-            poll = Task {
-                while !Task.isCancelled {
-                    _ = await controller.refresh()
-                    try? await Task.sleep(for: .seconds(5))
+        guard !connecting else { return }
+        let host = host.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty else { status = "AVRのIPアドレスかホスト名を入力してください"; return }
+        connecting = true
+        status = "AVRに接続しています"
+        Task {
+            defer { connecting = false }
+            do {
+                let pinned = trustCertificate && !fingerprint.isEmpty ? fingerprint : UserDefaults.standard.string(forKey: "avrFingerprint")
+                let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                    .appendingPathComponent("Receivers/\(receiverID)", isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let controller = try ReceiverController(client: DenonClient(http: DenonHTTPTransport(host: host, certificateFingerprint: pinned)),
+                                                        journalURL: directory.appendingPathComponent("journal.json"))
+                // Connected only once the AVR has actually answered.
+                _ = try await controller.read("get_friendly_name")
+                UserDefaults.standard.set(host, forKey: "avrHost")
+                if let pinned { UserDefaults.standard.set(pinned, forKey: "avrFingerprint") }
+                UserDefaults.standard.set(true, forKey: "avrRunning")
+                service = ReceiverService(controller: controller, receiverID: receiverID)
+                running = true
+                reachable = true
+                status = "AVRに接続しました。最初の通信は読み取りだけです"
+                poll = Task {
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(5))
+                        let state = await controller.refresh()
+                        let ok = state.errors.count < DenonClient.statusMethods.count
+                        guard !Task.isCancelled, ok != reachable else { continue }
+                        reachable = ok
+                        status = ok ? "AVRに再接続しました" : "AVRと通信できません。応答があるまで再試行します"
+                    }
                 }
+            } catch {
+                status = "AVRに接続できません。\(error.localizedDescription)"
             }
-        } catch {
-            status = error.localizedDescription
         }
+    }
+
+    /// Reconnects at launch if the user was connected when the app last ran.
+    func resume() {
+        if UserDefaults.standard.bool(forKey: "avrRunning"), !host.isEmpty { start() }
     }
 
     func stop() {
@@ -245,11 +267,15 @@ struct StimulusRecord: Codable, Identifiable, Equatable {
         if let controller = service?.controller { Task { await controller.shutdown() } }
         service = nil
         running = false
+        reachable = false
+        UserDefaults.standard.set(false, forKey: "avrRunning")
         status = "AVRとの接続を止めました"
     }
 
     func request(method: String, path: String, body: Any?) async throws -> Any {
         guard let service else { throw TransportError.message("iPhoneアプリの「機器」でAVRに接続してください") }
+        // The receiver list involves no AVR traffic; the Web screen reads it once.
+        guard reachable || path == "/api/receivers" else { throw TransportError.message("AVRと通信できません。電源とネットワークを確認してください") }
         let data = try body.map { try JSONSerialization.data(withJSONObject: $0) } ?? Data()
         return try await service.route(method: method, uri: path, data: data)
     }
@@ -262,6 +288,9 @@ struct DevicesView: View {
     @ObservedObject private var avr = AvrHub.shared
     @State private var scanning = false
     @State private var message = ""
+    /// Why the scanner cannot run: `true` when camera access is denied.
+    @State private var unavailable: Bool?
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -271,7 +300,7 @@ struct DevicesView: View {
                         LabeledContent(endpoint.name, value: endpoint.paired ? (endpoint.online ? "接続できます" : "見つかりません") : "未ペアリング")
                             .swipeActions { if endpoint.paired { Button("解除", role: .destructive) { hub.unpair(endpoint.id) } } }
                     }
-                    Button("コードを読み取ってペアリング") { scanning = true }
+                    Button("コードを読み取ってペアリング") { unavailable = nil; scanning = true }
                     if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
                 } header: {
                     Text("Apple TV")
@@ -283,7 +312,7 @@ struct DevicesView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .disabled(avr.running)
+                        .disabled(avr.running || avr.connecting)
                     if !avr.running {
                         Button("詳細診断用の証明書を取得") { avr.inspectCertificate() }
                         if !avr.fingerprint.isEmpty {
@@ -292,6 +321,7 @@ struct DevicesView: View {
                         }
                     }
                     Button(avr.running ? "AVRとの接続を止める" : "AVRに接続") { avr.running ? avr.stop() : avr.start() }
+                        .disabled(avr.connecting)
                     if !avr.status.isEmpty { Text(avr.status).foregroundStyle(.secondary) }
                 } header: {
                     Text("AVR")
@@ -302,16 +332,31 @@ struct DevicesView: View {
             .navigationTitle("機器")
             .onAppear { hub.startBrowsing() }
             .sheet(isPresented: $scanning) {
-                QRScannerView { value in
-                    scanning = false
-                    do {
-                        let pairing = try hub.pair(uri: value)
-                        message = "\(pairing.name)とペアリングしました"
-                    } catch {
-                        message = error.localizedDescription
+                NavigationStack {
+                    ZStack {
+                        QRScannerView(found: { value in
+                            scanning = false
+                            do {
+                                let pairing = try hub.pair(uri: value)
+                                message = "\(pairing.name)とペアリングしました"
+                            } catch {
+                                message = error.localizedDescription
+                            }
+                        }, failed: { unavailable = $0 })
+                        .ignoresSafeArea()
+                        if let denied = unavailable {
+                            ContentUnavailableView {
+                                Label("カメラを使えません", systemImage: "camera")
+                            } description: {
+                                Text(denied ? "設定でカメラへのアクセスを許可してください。" : "この端末ではカメラを使えません。")
+                            } actions: {
+                                if denied { Button("設定を開く") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } } }
+                            }
+                            .background(.background)
+                        }
                     }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { scanning = false } } }
                 }
-                .ignoresSafeArea()
             }
         }
     }
@@ -320,17 +365,21 @@ struct DevicesView: View {
 /// Reads one QR code with the back camera.
 struct QRScannerView: UIViewControllerRepresentable {
     let found: (String) -> Void
+    /// Called with `true` when camera access is denied, `false` when there is no usable camera.
+    let failed: (Bool) -> Void
 
-    func makeUIViewController(context: Context) -> ScannerController { ScannerController(found: found) }
+    func makeUIViewController(context: Context) -> ScannerController { ScannerController(found: found, failed: failed) }
     func updateUIViewController(_ controller: ScannerController, context: Context) {}
 
     final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         private let session = AVCaptureSession()
         private let found: (String) -> Void
+        private let failed: (Bool) -> Void
         private var done = false
 
-        init(found: @escaping (String) -> Void) {
+        init(found: @escaping (String) -> Void, failed: @escaping (Bool) -> Void) {
             self.found = found
+            self.failed = failed
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -340,11 +389,12 @@ struct QRScannerView: UIViewControllerRepresentable {
             super.viewDidLoad()
             view.backgroundColor = .black
             Task {
-                guard await DisplayCamera.requestAccess(), let device = AVCaptureDevice.default(for: .video),
-                      let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return }
+                guard await DisplayCamera.requestAccess() else { return failed(true) }
+                guard let device = AVCaptureDevice.default(for: .video),
+                      let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { return failed(false) }
                 session.addInput(input)
                 let output = AVCaptureMetadataOutput()
-                guard session.canAddOutput(output) else { return }
+                guard session.canAddOutput(output) else { return failed(false) }
                 session.addOutput(output)
                 output.setMetadataObjectsDelegate(self, queue: .main)
                 output.metadataObjectTypes = [.qr]

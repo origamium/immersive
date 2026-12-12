@@ -12,6 +12,12 @@ struct AcousticIOSApp: App {
                 Tab("ディスプレイ", systemImage: "tv") { DisplayLabView() }
                 Tab("機器", systemImage: "appletvremote.gen4") { DevicesView() }
             }
+            .task {
+                // `-pair <uri>` pairs at launch as a scanned code would (the simulator has no camera).
+                let args = ProcessInfo.processInfo.arguments
+                if let i = args.firstIndex(of: "-pair"), i + 1 < args.count { _ = try? LinkHub.shared.pair(uri: args[i + 1]) }
+                AvrHub.shared.resume()
+            }
         }
     }
 }
