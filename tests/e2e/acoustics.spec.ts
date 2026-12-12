@@ -8,10 +8,13 @@ test("records durable PCM and exports a consistent WAV using a synthetic microph
     testInfo.project.name !== "desktop",
     "Synthetic microphone flags are Chromium-specific"
   );
+  // Manual capture is only offered inside the iOS WKWebView host.
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 AcousticIOS/1",
+    })
+  );
   await page.goto("/");
-  await page
-    .getByRole("button", { name: "Mac／Apple TV連携", exact: true })
-    .click();
   await page.getByText("手動で原音だけを収録", { exact: true }).click();
   await page
     .getByRole("button", { name: "原音の収録を開始", exact: true })
