@@ -6,6 +6,15 @@ import { analyzeLocalCapture } from "./localAnalysis";
 import { linkRequest, native, type StimulusRecord } from "./native";
 import type { AnalysisResult, LocalCapture, MeasurementContext } from "./types";
 
+/** The link protocol names the file by `sha256`; the stored record calls it `id`. */
+export const assetManifest = (a: StimulusRecord) => ({
+  sha256: a.id,
+  mediaProfile: a.mediaProfile,
+  context: a.context,
+  channelMappingVerified: a.channelMappingVerified,
+  validation: a.validation ?? null,
+});
+
 export const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal.aborted) {
@@ -122,7 +131,7 @@ export async function runMeasurement(options: {
         {
           kind: "acoustic",
           context: capture.context,
-          asset: asset ?? null,
+          asset: asset ? assetManifest(asset) : null,
           validationOnly: options.validationOnly ?? false,
         }
       );
@@ -181,8 +190,19 @@ export async function runMeasurement(options: {
     const partial = await recorder.stop(reason);
     if (partial) capture = partial;
     await finishAvr().catch(() => {});
+    // A fully recorded capture stays complete, so 「原音から再解析」 is offered, as in the browser path.
+    const cutShort = !capture || capture.status !== "complete" || !!interrupted;
+    onState(
+      signal.aborted
+        ? "停止しました。保存済みの原音は履歴に残ります。"
+        : `${cutShort ? "測定を中断しました" : "解析に失敗しました"}: ${reason}`
+    );
     if (capture) {
-      const saved: LocalCapture = { ...capture, status: "interrupted", reason };
+      const saved: LocalCapture = {
+        ...capture,
+        status: cutShort ? "interrupted" : capture.status,
+        reason,
+      };
       await putLocal("captures", saved.id, saved);
       options.onCapture(saved);
     }
