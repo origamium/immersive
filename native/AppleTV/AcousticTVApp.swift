@@ -14,6 +14,8 @@ import SwiftUI
     @Published var mediaProfile = ""
     @Published var displayRun: PatternRun?
     @Published var pairingQR: UIImage?
+    /// True from the cover appearing until its dismissal has finished.
+    var coverUp = false
 
     private let name = UIDevice.current.name
     private var server: LinkServer?
@@ -21,6 +23,7 @@ import SwiftUI
     private var watchdog: Timer?
     private var observers: [NSObjectProtocol] = []
     private var prepared = false, playing = false, preparedUntil = Date.distantPast
+    private var lastLedger: Ledger?
     private var uploads: [String: (handle: FileHandle, url: URL, bytes: Int, written: Int, hash: SHA256, ext: String)] = [:]
 
     init() {
@@ -144,7 +147,9 @@ import SwiftUI
             return try finishUpload(body)
         case "prepare":
             guard !busy else { throw TransportError.message("別の再生・表示を準備中です") }
-            return body["kind"] as? String == "display" ? try await prepareDisplay(body) : try await prepareAcoustic(body)
+            lastLedger = nil
+            do { return body["kind"] as? String == "display" ? try await prepareDisplay(body) : try await prepareAcoustic(body) }
+            catch { mediaProfile = ""; throw error }
         case "start":
             if let run = displayRun {
                 guard run.phase == .ready else { throw TransportError.message("表示の準備ができていません") }
@@ -164,9 +169,8 @@ import SwiftUI
             lease.renew()
             return ["leaseSeconds": 5]
         case "stop":
-            let run = displayRun
             halt("停止")
-            if let run { return ["stopped": true, "ledger": try JSON.object(run.ledger)] }
+            if let lastLedger { return ["stopped": true, "ledger": try JSON.object(lastLedger)] }
             return ["stopped": true]
         default:
             throw TransportError.message("未対応の操作です: \(op)")
@@ -178,8 +182,17 @@ import SwiftUI
     private func prepareDisplay(_ body: [String: Any]) async throws -> [String: Any] {
         let payload = try JSON.decode(PreparePayload.self, from: body)
         try payload.program.validate()
+        // A run assigned while the previous cover is still dismissing never gets its view on screen.
+        for _ in 0..<50 where coverUp { try await Task.sleep(for: .milliseconds(100)) }
+        guard !coverUp else { throw TransportError.message("前の表示を閉じられませんでした") }
+        guard !busy else { throw TransportError.message("別の再生・表示を準備中です") }
         let run = PatternRun(program: payload.program, route: payload.route ?? .metal)
-        run.onFinish = { [weak self] _ in Task { @MainActor in self?.lease.clear() } }
+        run.onFinish = { [weak self, weak run] ledger in
+            guard let self else { return }
+            lastLedger = ledger
+            lease.clear()
+            if displayRun === run { displayRun = nil }
+        }
         displayRun = run
         status = "表示を準備中"
         // The full-screen view prepares the run once it is on screen.
@@ -191,11 +204,6 @@ import SwiftUI
         let reason = run.error ?? "表示の準備がタイムアウトしました"
         halt(reason)
         throw TransportError.message(reason)
-    }
-
-    func displayDismissed() {
-        displayRun = nil
-        lease.clear()
     }
 
     // MARK: Acoustics
@@ -213,7 +221,7 @@ import SwiftUI
         }
         let expected = dictionary(context["profile"]), encoded = dictionary(assetContext["profile"])
         guard let speaker = context["speakerId"] as? String, assetContext["speakerId"] as? String == speaker,
-              ["sampleRate", "sweepSeconds", "startHz", "endHz", "amplitudeDBFS"].allSatisfy({ (expected[$0] as? Double) == (encoded[$0] as? Double) }),
+              ["sampleRate", "sweepSeconds", "startHz", "endHz", "amplitudeDBFS"].allSatisfy({ key in (expected[key] as? Double).map { $0 == encoded[key] as? Double } == true }),
               (assetContext["referenceSpeaker"] as? String) == (context["referenceSpeaker"] as? String) else {
             throw TransportError.message("素材がスピーカー・スイープ設定・時間基準と一致しません")
         }
@@ -326,8 +334,8 @@ struct TVView: View {
         // `-receive` starts listening at launch (simulator checks without the remote).
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-receive"), !model.active { model.start() } }
         .fullScreenCover(isPresented: $checking) { DisplayCheckView { checking = false } }
-        .fullScreenCover(item: $model.displayRun) { run in
-            PatternRunView(run: run, autoStart: false) { model.displayDismissed() }
+        .fullScreenCover(item: $model.displayRun, onDismiss: { model.coverUp = false }) { run in
+            PatternRunView(run: run, autoStart: false) {}.onAppear { model.coverUp = true }
         }
     }
 }

@@ -35,8 +35,9 @@ public enum Step: Codable, Equatable, Sendable {
     }
 }
 
-public struct ProgramError: Error, CustomStringConvertible, Equatable {
+public struct ProgramError: LocalizedError, CustomStringConvertible, Equatable {
     public let description: String
+    public var errorDescription: String? { description }
     init(_ description: String) { self.description = description }
 }
 

@@ -47,6 +47,8 @@ final class PatternRun: ObservableObject, Identifiable {
     func prepare(window: UIWindow?) async throws -> DisplayStatus {
         self.window = window
         let program = self.program
+        // Ready means the view is mounted; a run without one would present nothing.
+        guard route == .metal ? metal != nil : video != nil else { throw ProgramErrorMessage("表示が画面に出ていません") }
         let prepared = try await Task.detached(priority: .userInitiated) { try PreparedProgram(program: program) }.value
         self.prepared = prepared
         let modeSwitch = await DisplayMode.request(window: window, signal: program.signal, refreshHz: program.refreshHz)
