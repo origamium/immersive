@@ -304,8 +304,6 @@ struct DevicesView: View {
                     if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
                 } header: {
                     Text("Apple TV")
-                } footer: {
-                    Text("Apple TVで受信を開始すると、同じネットワークに表示されます。TVの画面のQRコードを読み取ってペアリングします。")
                 }
                 Section {
                     TextField("AVRのIPアドレス / ホスト名", text: $avr.host)
@@ -326,7 +324,7 @@ struct DevicesView: View {
                 } header: {
                     Text("AVR")
                 } footer: {
-                    Text("接続中は「音響」タブのAVR画面から操作できます。設定は自動で書き換えません。")
+                    Text("設定は自動で書き換えません。")
                 }
             }
             .navigationTitle("機器")

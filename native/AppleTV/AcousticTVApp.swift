@@ -304,9 +304,7 @@ struct TVView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 60) {
             VStack(alignment: .leading, spacing: 24) {
-                Text("IMMERSIVE / ACOUSTIC LAB").font(.caption).foregroundStyle(.mint)
-                Text("Apple TV endpoint").font(.largeTitle)
-                Text("AVC-A110 · 7.1.6 / validated media playback · Display Lab").foregroundStyle(.secondary)
+                Text("Acoustic Lab").font(.largeTitle)
                 HStack {
                     Button(model.active ? "受信・再生を停止" : "受信を開始") { model.active ? model.stop() : model.start() }
                     if !model.active {
@@ -314,9 +312,9 @@ struct TVView: View {
                         Button("ペアリングをやり直す") { model.resetPairing() }
                     }
                 }
-                if !model.mediaProfile.isEmpty { Text("申告形式: \(model.mediaProfile)").font(.headline).foregroundStyle(.mint) }
-                Text(model.status).foregroundStyle(.mint)
-                Text("高さチャンネルの分離、時間基準マーカー、接続経路を確認した素材だけを再生します。Atmos表示だけでは検証完了になりません。")
+                if !model.mediaProfile.isEmpty { Text("申告形式: \(model.mediaProfile)").font(.headline) }
+                Text(model.status).foregroundStyle(.secondary)
+                Text("検証済みの素材のみ再生します。")
                     .font(.callout).foregroundStyle(.secondary)
                 if let player = model.player { VideoPlayer(player: player).frame(height: 160) }
                 Spacer()

@@ -19,16 +19,15 @@ export function RoomPanel({ context: c, change, task }: Props) {
     <>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">ROOM & SIGNAL CHAIN</p>
-          <h1>部屋と測定条件</h1>
+          <h1>部屋・機材</h1>
         </div>
-        <span className="badge">7.1.6 · 14 positions</span>
+        <span className="badge">7.1.6</span>
       </div>
       <div className="two-col">
         <section className="panel">
           <h2>空間を登録</h2>
           <p className="muted">
-            初期寸法・座標は仮の値です。原点は床の中央、Xは右、Yは上、Zは後方。単位はm。
+            原点は床の中央、Xは右、Yは上、Zは後方。単位はm。
           </p>
           <div className="fields">
             {(["width", "depth", "height", "temperature"] as const).map(
@@ -185,9 +184,6 @@ export function RoomPanel({ context: c, change, task }: Props) {
               />
             </label>
           </div>
-          <p className="note">
-            要求値と実際の物理フォーマットは別に記録します。High-res対応やAtmos表示だけで、ビット完全性・高さチャンネルの分離は判定しません。
-          </p>
           {Object.entries(c.profile.settings).map(([key, value]) => (
             <label key={key}>
               {key}
@@ -320,7 +316,7 @@ export function RoomPanel({ context: c, change, task }: Props) {
         <p className="muted">
           {c.calibration
             ? `校正: ${c.calibration.name} · SHA-256 ${c.calibration.sha256.slice(0, 12)}…`
-            : "周波数校正なし。内蔵マイクでは位置・条件を固定した相対比較を中心に評価します。"}
+            : "周波数校正なし"}
         </p>
         {c.calibration && (
           <div className="fields">
@@ -367,7 +363,7 @@ export function RoomPanel({ context: c, change, task }: Props) {
       <section className="panel">
         <h2>スピーカー位置と出力マッピング</h2>
         <p className="muted">
-          PCM番号は0始まり。初期配置は提案値です。チャンネル確認用の低レベル信号で実際の接続を検証してください。高さは、検証後の手動配線切り替えでも測定できます。
+          PCM番号は0始まり。実際の接続は確認用の低レベル信号で検証してください。
         </p>
         <div className="table-scroll">
           <table>
@@ -423,9 +419,6 @@ export function RoomPanel({ context: c, change, task }: Props) {
       </section>
       <section className="panel">
         <h2>寸法から予測する定在波</h2>
-        <p className="muted">
-          剛壁の直方体モデルによる予測。実測ピークと照合するための仮説で、測定結果ではありません。
-        </p>
         <div className="mode-list">
           {roomModes(c.room)
             .slice(0, 24)

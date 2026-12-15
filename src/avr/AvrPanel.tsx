@@ -135,10 +135,7 @@ export function AvrPanel({
   const localConnection = localAllowed && (
     <details>
       <summary>Mac上のローカル接続</summary>
-      <p>
-        Mac
-        Companionでローカル接続トークンをコピーしてください。トークンはこの画面のメモリ内だけで使います。
-      </p>
+      <p>Mac Companionのローカル接続トークンを入力。保存はされません。</p>
       {localToken ? (
         <button type="button" onClick={() => setLocalToken("")}>
           ローカル接続を解除
@@ -172,7 +169,7 @@ export function AvrPanel({
       <section className="panel">
         <h2>AVR Control</h2>
         <p>
-          iPhoneアプリの「機器」でAVRに接続すると、ここから操作できます。Mac上のブラウザーでは、下のローカル接続を使います。
+          iPhoneアプリの「機器」でAVRに接続すると、ここから操作できます。Mac上のブラウザーではローカル接続を使います。
         </p>
         {localConnection}
       </section>
@@ -181,7 +178,6 @@ export function AvrPanel({
     <div className="avr-layout">
       <section className="panel">
         <h2>AVR Control</h2>
-        <p>実機の状態を読み戻して測定条件に保存します。</p>
         {localConnection}
         <label>
           AVR
@@ -197,11 +193,7 @@ export function AvrPanel({
             ))}
           </select>
         </label>
-        {!receivers.length && (
-          <p>
-            iPhoneアプリの「機器」、またはMac CompanionでAVRに接続すると表示されます。
-          </p>
-        )}
+        {!receivers.length && <p>AVR未接続</p>}
         <output className="avr-connection">
           {fresh ? "接続中" : "オフライン / 状態未取得"}{" "}
           {locked && " · 測定ロック中"} ·{" "}
@@ -342,10 +334,7 @@ export function AvrPanel({
         <>
           <section className="panel">
             <h2>チャンネルレベル</h2>
-            <p>
-              0 dBを基準に−12〜＋12 dB、0.5
-              dB刻み。グループ操作もチャンネルごとの結果を記録します。
-            </p>
+            <p>0 dB基準、−12〜＋12 dB、0.5 dB刻み</p>
             <fieldset disabled={!fresh || busy || locked}>
               <div className="avr-actions">
                 {["床面", "高さ", "サブ"].map((label) => {
@@ -422,9 +411,6 @@ export function AvrPanel({
                 リセットを実行
               </button>
               <h3>センター +3 dB（旧Nolanプリセット）</h3>
-              <p>
-                作品や部屋に最適と保証する補正ではありません。適用前の値を保存し、比較測定に使えます。
-              </p>
               <button
                 type="button"
                 disabled={!!observation?.preset}
@@ -461,9 +447,7 @@ export function AvrPanel({
                   }}
                 />
               </label>
-              <p>
-                取り込みは保存値の登録だけです。復元操作を選ぶまでAVRは変更しません。
-              </p>
+              <p>取り込みでは、復元を実行するまでAVRは変更されません。</p>
               {observation?.preset && (
                 <>
                   <p>
@@ -496,9 +480,7 @@ export function AvrPanel({
           <section className="panel">
             <h2>測定条件との対応</h2>
             {localToken && (
-              <p>
-                ローカル接続は調整・診断用です。自動測定はiPhoneアプリの「機器」でAVRに接続して行います。
-              </p>
+              <p>自動測定にはiPhoneアプリの「機器」での接続が必要です。</p>
             )}
             <label>
               <input
@@ -517,7 +499,7 @@ export function AvrPanel({
               このAVRの条件を測定前後に取得する
             </label>
             <p>
-              AVRのFHLと測定のTFL、SWとLFEは自動的に同一視しません。実配線に合わせて指定してください。
+              チャンネル名は自動で対応付けません。実配線に合わせて指定してください。
             </p>
             {context.avrBinding?.receiverId === selected &&
               context.room.speakers.map((speaker) => (
@@ -566,9 +548,6 @@ export function AvrPanel({
                 </span>
               ))}
             </div>
-            <p>
-              表示はAVRの申告値です。各スピーカーの実出音は測定で確認してください。
-            </p>
             {Object.entries(state.details)
               .filter(([, fields]) => Object.keys(fields).length)
               .map(([method, fields]) => (
@@ -637,10 +616,7 @@ export function AvrPanel({
       )}
       <section className="panel">
         <h2>HomeKit</h2>
-        <p>
-          Mac
-          Companionの「HomeKitを開始」でQRコードを表示し、iPhoneのホームアプリから登録してください。ペアリング情報はMacだけに保存されます。
-        </p>
+        <p>Mac Companionの「HomeKitを開始」でQRコードを表示します。</p>
       </section>
     </div>
   );

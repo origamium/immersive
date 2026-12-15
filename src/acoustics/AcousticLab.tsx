@@ -354,13 +354,6 @@ export function AcousticLab() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <span className="connection-dot" />
-          Local storage
-          <p>
-            7.1.6 room study
-            <br />
-            Music & Cinema
-          </p>
           <button
             type="button"
             disabled={recording}
@@ -373,10 +366,10 @@ export function AcousticLab() {
       <div className="workspace">
         <header className="topbar">
           <span>
-            WORKSPACE <strong>{context.room.name}</strong>
+            <strong>{context.room.name}</strong>
           </span>
           <span className="muted">
-            {results.length} measurements <span className="separator">/</span>{" "}
+            {results.length}件 <span className="separator">/</span>{" "}
             {context.profile.purpose.toUpperCase()}
           </span>
         </header>
@@ -397,19 +390,14 @@ export function AcousticLab() {
             <>
               <div className="section-heading">
                 <div>
-                  <p className="eyebrow">LISTEN. MEASURE. REFINE.</p>
-                  <h1>部屋の音を、読み解く。</h1>
-                  <p className="muted">
-                    信号経路と測定条件を揃え、変化を確かめる。
-                  </p>
+                  <h1>部屋の音響特性を測定</h1>
                 </div>
                 <span className="badge">{context.profile.name}</span>
               </div>
               <div className="measurement-grid">
                 {!iosCaptureHost && (
                   <div className="note" role="note">
-                    収録と再生開始はAcoustic Lab
-                    iOSアプリから行います。この画面ではAVR操作、測定条件、解析結果の確認・調整ができます。
+                    収録と再生開始はAcoustic Lab iOSアプリで行います。
                   </div>
                 )}
                 <section className="panel speaker-panel">
@@ -453,12 +441,10 @@ export function AcousticLab() {
                     </span>
                   </div>
                   <p className="muted">
-                    ● 床面レイヤー <span className="amber">● 高さレイヤー</span>{" "}
-                    · 選択用の模式図。実座標は「部屋・機材」で確認
+                    ● 床面 <span className="amber">● 高さ</span>
                   </p>
                 </section>
                 <section className="panel capture-panel">
-                  <p className="eyebrow">MEASUREMENT SESSION</p>
                   <h2>
                     {context.speakerId}{" "}
                     <span className="muted">
@@ -618,7 +604,7 @@ export function AcousticLab() {
                     <details>
                       <summary>手動で原音だけを収録</summary>
                       <p className="muted">
-                        外部で同じESSと時間基準信号を再生する場合に使います。任意の音楽や環境音から室内IRは算出しません。
+                        外部で同じESSと時間基準信号を再生する場合に使用。
                       </p>
                       <button
                         type="button"
@@ -632,29 +618,6 @@ export function AcousticLab() {
                 </section>
               </div>
 
-              <div className="three-col">
-                <article className="panel compact">
-                  <p className="eyebrow">01 / CAPTURE</p>
-                  <h3>原音を残す</h3>
-                  <p>
-                    無圧縮PCMをまず端末に保存。WAVとZIPで持ち出し、スイープ原音から再解析できます。
-                  </p>
-                </article>
-                <article className="panel compact">
-                  <p className="eyebrow">02 / UNDERSTAND</p>
-                  <h3>信頼できる範囲を示す</h3>
-                  <p>
-                    クリップ、SNR、時刻基準、校正の有無を結果と一緒に保存します。
-                  </p>
-                </article>
-                <article className="panel compact">
-                  <p className="eyebrow">03 / REFINE</p>
-                  <h3>一つ変えて、再測定</h3>
-                  <p>
-                    配置・吸音・設定の変更と主観評価を、前後の応答に結び付けます。
-                  </p>
-                </article>
-              </div>
               <section className="panel">
                 <h2>既存の測定を取り込む</h2>
                 <div className="actions">
@@ -700,10 +663,7 @@ export function AcousticLab() {
                     />
                   </label>
                 </div>
-                <p className="muted">
-                  REWのテキスト応答・モノラルIR
-                  WAVに対応。校正済みの外部応答には校正を二重適用しません。
-                </p>
+                <p className="muted">REWのテキスト応答、モノラルIR WAV</p>
               </section>
             </>
           )}
@@ -711,8 +671,7 @@ export function AcousticLab() {
             <>
               <div className="section-heading">
                 <div>
-                  <p className="eyebrow">MEASUREMENT INSIGHT</p>
-                  <h1>音響を解析</h1>
+                  <h1>解析</h1>
                 </div>
                 <select
                   aria-label="解析する測定"
@@ -775,9 +734,7 @@ export function AcousticLab() {
                           : []),
                       ]}
                     />
-                    <p className="muted">
-                      相対レベル / 伝達ゲイン。絶対SPLとしては使用できません。
-                    </p>
+                    <p className="muted">相対レベル。絶対SPLではありません。</p>
                     <MicrophoneNotice context={result.context} />
                   </section>
                   <StandingModesPanel result={result} results={results} />
@@ -810,9 +767,7 @@ export function AcousticLab() {
                       <h2>改善の候補</h2>
                       {eqSuggestions(result).length ? (
                         <>
-                          <p>
-                            低域のカット候補です。反映後は同じ条件で再測定してください。
-                          </p>
+                          <p>低域のカット候補</p>
                           <table>
                             <thead>
                               <tr>
@@ -834,12 +789,9 @@ export function AcousticLab() {
                         </>
                       ) : (
                         <p>
-                          PEQ候補には、品質確認済みの測定・周波数校正・同じレベル基準の目標カーブが必要です。まず配置を一つ変え、低域ピークと減衰の変化を比較してください。
+                          PEQ候補には、品質確認済みの測定、周波数校正、目標カーブが必要です。
                         </p>
                       )}
-                      <p className="note">
-                        深いディップはブーストしません。測定位置を前後左右に移し、干渉と定在波の仮説を確認します。
-                      </p>
                     </section>
                   </div>
                   <RepeatabilityPanel current={result} results={results} />
@@ -894,7 +846,7 @@ export function AcousticLab() {
                       phase
                     />
                     <p>
-                      位相・遅延は時間基準と時計補正を検証した場合だけ比較できます。
+                      位相・遅延は時間基準と時計補正を検証した場合のみ比較可能。
                     </p>
                     <pre>{JSON.stringify(result.context, null, 2)}</pre>
                   </details>
@@ -949,9 +901,6 @@ export function AcousticLab() {
               ) : (
                 <div className="panel empty">
                   <h2>まだ測定結果がありません</h2>
-                  <p>
-                    スイープを収録するか、外部の測定応答を取り込んでください。
-                  </p>
                   <button type="button" onClick={() => setTab("測定")}>
                     測定へ
                   </button>
@@ -963,10 +912,9 @@ export function AcousticLab() {
             <>
               <div className="section-heading">
                 <div>
-                  <p className="eyebrow">EXPERIMENT LOG</p>
-                  <h1>変化を確かめる</h1>
+                  <h1>比較・履歴</h1>
                 </div>
-                <span className="badge">{results.length} measurements</span>
+                <span className="badge">{results.length}件</span>
               </div>
               <section className="panel">
                 <div className="fields">
@@ -1033,7 +981,7 @@ export function AcousticLab() {
                     })()}
                     {comparisonWarnings(result, comparison).length > 0 && (
                       <div className="note">
-                        条件差があるため、変更の因果関係は断定できません。
+                        条件に差があります。
                         <ul>
                           {comparisonWarnings(result, comparison).map((w) => (
                             <li key={w}>{w}</li>
@@ -1091,17 +1039,12 @@ export function AcousticLab() {
                     </button>
                   </>
                 ) : (
-                  <p className="empty">
-                    2つの測定を選ぶと、周波数応答と測定条件を比較できます。
-                  </p>
+                  <p className="empty">比較する測定を2つ選択</p>
                 )}
               </section>
               {result && (
                 <section className="panel">
                   <h2>似た応答パターン</h2>
-                  <p className="muted">
-                    1/12オクターブの共通帯域で平均レベル差を除いて比較。原因の自動断定には使いません。
-                  </p>
                   {results
                     .filter(
                       (r) => r.id !== result.id && r.quality.level !== "invalid"
@@ -1180,9 +1123,7 @@ export function AcousticLab() {
                     </tbody>
                   </table>
                 </div>
-                {results.length === 0 && (
-                  <p className="empty">測定はまだありません。</p>
-                )}
+                {results.length === 0 && <p className="empty">測定なし</p>}
               </section>
               <ObservationsPanel observations={observations} />
               <section className="panel">
@@ -1195,11 +1136,7 @@ export function AcousticLab() {
                     解析を中止
                   </button>
                 )}
-                {captures.length === 0 && (
-                  <p className="muted">
-                    このブラウザーに原音は保存されていません。
-                  </p>
-                )}
+                {captures.length === 0 && <p className="muted">原音なし</p>}
                 {captures.map((c) => (
                   <div className="capture-row" key={c.id}>
                     <div>
@@ -1256,9 +1193,6 @@ export function AcousticLab() {
                             原音から再解析
                           </button>
                         )}
-                      <small className="muted">
-                        原音はこの端末／WAV／ZIPへ保存
-                      </small>
                     </div>
                   </div>
                 ))}
@@ -1282,17 +1216,10 @@ export function AcousticLab() {
                     </button>
                   </details>
                 ))}
-                {!experiments.length && (
-                  <p className="muted">
-                    変更前後の測定を選び、実験を記録してください。
-                  </p>
-                )}
               </section>
               <section className="panel">
                 <h2>バックアップ</h2>
-                <p className="muted">
-                  この端末の結果・原音・改善ログをSHA-256付きZIPに保存します。端末を失うとデータも失うので、定期的に書き出してください。
-                </p>
+                <p className="muted">データはこの端末にのみ保存されます。</p>
                 <div className="actions">
                   <button
                     type="button"
@@ -1336,9 +1263,6 @@ export function AcousticLab() {
             </>
           )}
         </main>
-        <footer>
-          IMMERSIVE ACOUSTIC LAB <span>Evidence before adjustment.</span>
-        </footer>
       </div>
     </div>
   );

@@ -6,14 +6,8 @@ export function MicrophoneNotice({ context }: { context: MeasurementContext }) {
   return (
     <aside className="note microphone-note" aria-label="SM58の測定範囲">
       <strong>SHURE SM58 · 参考測定</strong>
-      <p>
-        単一指向性・ボーカル向けの特性です。向きとゲインを固定して変化を比較してください。50
-        Hz未満／15 kHz超は仕様範囲外、帯域内も平坦ではありません。
-      </p>
-      <p>
-        UR12のMIC入力1へ接続。48Vは不要です。Direct
-        Monitorと、設定可能なLoopbackはOFFにします。精密な測定には個体別校正のある無指向性マイクを使用してください。
-      </p>
+      <p>50 Hz未満・15 kHz超は仕様範囲外。向きとゲインを固定して比較。</p>
+      <p>UR12のMIC入力1に接続。48V、Direct Monitor、LoopbackはOFF。</p>
       <a
         href="https://pubs.shure.com/view/guide/SM58/en-US.pdf"
         target="_blank"

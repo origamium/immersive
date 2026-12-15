@@ -2,8 +2,8 @@
 
 :root {
   color-scheme: dark;
-  background: #0a0e13;
-  color: #eef0f3;
+  background: #000000;
+  color: #f2f2f7;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -14,15 +14,14 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #0a0e13;
+  background: #000000;
 }
 
 .product-navigation {
   align-items: center;
-  background: rgb(12 17 23 / 86%);
-  border: 1px solid rgb(204 179 125 / 28%);
+  background: rgb(28 28 30 / 92%);
+  border: 1px solid #38383a;
   border-radius: 999px;
-  box-shadow: 0 12px 34px rgb(0 0 0 / 32%), inset 0 1px rgb(255 255 255 / 5%);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
   display: flex;
@@ -36,34 +35,32 @@ body {
 
 .product-navigation a {
   border-radius: 999px;
-  color: #aeb7c2;
+  color: #98989f;
   font-size: 0.75rem;
-  letter-spacing: 0.025em;
   padding: 0.55rem 0.95rem;
   text-decoration: none;
   transition: background-color 160ms ease, color 160ms ease;
 }
 
 .product-navigation a[aria-current="page"] {
-  background: linear-gradient(135deg, #dbc38c, #b5975b);
-  color: #17150f;
-  box-shadow: 0 2px 12px rgb(199 171 112 / 18%);
+  background: #3a3a3c;
+  color: #f2f2f7;
 }
 
 .product-navigation a:hover:not([aria-current="page"]) {
   background: rgb(255 255 255 / 7%);
-  color: #f4f0e7;
+  color: #f2f2f7;
 }
 
 .product-navigation a:focus-visible {
-  outline: 2px solid #dbc38c;
+  outline: 2px solid #0a84ff;
   outline-offset: 2px;
 }
 
 .app-loading {
   align-items: center;
-  background: #0a0e13;
-  color: #e4d4ad;
+  background: #000000;
+  color: #98989f;
   display: flex;
   justify-content: center;
   min-height: 100dvh;

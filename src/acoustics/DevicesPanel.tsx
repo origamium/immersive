@@ -5,8 +5,7 @@ export function DevicesPanel({ endpoints }: { endpoints: LinkEndpoint[] }) {
     <>
       <div className="section-heading">
         <div>
-          <p className="eyebrow">CONNECTED DEVICES</p>
-          <h1>端末をつなぐ</h1>
+          <h1>接続</h1>
         </div>
       </div>
       <section className="panel">
@@ -28,20 +27,13 @@ export function DevicesPanel({ endpoints }: { endpoints: LinkEndpoint[] }) {
               ))}
             </ul>
           ) : (
-            <p className="muted">
-              同じネットワークにApple TVが見つかりません。Apple
-              TVで受信を開始してください。
-            </p>
+            <p className="muted">Apple TVが見つかりません。</p>
           )
         ) : (
           <p className="muted">
-            Apple TVとAVRへの接続は、iPhoneアプリの中で使えます。
+            Apple TVとAVRへの接続はiPhoneアプリで行います。
           </p>
         )}
-        <p className="muted">
-          ペアリングはiPhoneアプリの「機器」で、Apple
-          TVの画面のQRコードを読み取って行います。結果と原音はこの端末に保存し、外部のサーバーへは送りません。
-        </p>
       </section>
     </>
   );

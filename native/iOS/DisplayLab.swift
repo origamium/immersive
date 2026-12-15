@@ -11,8 +11,6 @@ struct DisplayLabView: View {
             List {
                 Section {
                     NavigationLink("出力とカメラの確認") { CameraCheckView(onSave: reload) }
-                } footer: {
-                    Text("Apple TVの「出力確認」と組で使います。iPhoneとApple TVをつながなくても使えます。")
                 }
                 if !records.isEmpty {
                     Section("確認の記録") {
@@ -118,8 +116,6 @@ struct CameraCheckView: View {
                         Text("アプリ描画").tag(DisplayRoute.metal)
                         Text("ビデオ出力").tag(DisplayRoute.video)
                     }
-                } footer: {
-                    Text("Apple TVで同じプログラムを選んで開始してから読み取ります。")
                 }
                 Section("カメラ") {
                     if let c = camera.capabilities {

@@ -21,9 +21,7 @@ export function RepeatabilityPanel({
     return (
       <section className="panel">
         <h2>繰り返しの再現性</h2>
-        <p className="muted">
-          同一条件の有効な測定が2件以上あると、周波数ごとの平均と標準偏差を表示します。
-        </p>
+        <p className="muted">同一条件の有効な測定が2件以上必要です。</p>
       </section>
     );
   const worst = stats.reduce((a, b) => (a.sd > b.sd ? a : b));
@@ -49,9 +47,6 @@ export function RepeatabilityPanel({
       <p>
         標準偏差の最大値: <strong>{worst.sd.toFixed(2)} dB</strong> /{" "}
         {worst.hz.toFixed(0)} Hz
-      </p>
-      <p className="muted">
-        同一の保存条件・同じ入力形式で直近10件まで比較。標準偏差は測定のばらつきで、校正誤差や精度保証を表す値ではありません。
       </p>
     </section>
   );
