@@ -75,11 +75,6 @@ export const ControlPanel = ({
         </div>
       </div>
 
-      <p className="text-sm text-gray-600 mb-4">
-        Sound objects move in random trajectories. Nearby speakers light up
-        based on proximity.
-      </p>
-
       {/* Speaker Layout Info */}
       <div className="pt-4 border-t border-gray-200">
         <h3 className="text-sm font-semibold mb-2">

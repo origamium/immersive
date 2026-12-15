@@ -51,12 +51,11 @@ export function StimulusPanel({
     <section className="panel">
       <h2>Apple TVの検証素材</h2>
       <p className="muted">
-        選択中の {context.speakerId}{" "}
-        に対応するテスト素材をこのiPhoneに登録します。作成時のスイープ設定・基準スピーカーを一致させてください。測定の時にApple
-        TVへ送ります。有料コーデックや外部素材は同梱しません。
+        {context.speakerId}
+        用の素材。スイープ設定と基準スピーカーを一致させてください。
       </p>
       {!available && (
-        <p className="muted">素材の登録はiPhoneアプリの中で使えます。</p>
+        <p className="muted">素材の登録はiPhoneアプリで行います。</p>
       )}
       <label>
         音源形式
@@ -73,9 +72,6 @@ export function StimulusPanel({
           ))}
         </select>
       </label>
-      <p className="muted">
-        形式は登録者の申告です。再生経路と実際のチャンネル分離を確認してから検証済みにします。
-      </p>
       <div className="actions">
         <button
           type="button"

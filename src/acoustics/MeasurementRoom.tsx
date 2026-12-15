@@ -20,10 +20,10 @@ export default function MeasurementRoom({
         <directionalLight position={[5, 8, 4]} />
         <mesh position={[0, room.height / 2, 0]}>
           <boxGeometry args={[room.width, room.height, room.depth]} />
-          <meshBasicMaterial color="#37615c" wireframe />
+          <meshBasicMaterial color="#48484a" wireframe />
         </mesh>
         <gridHelper
-          args={[Math.max(room.width, room.depth), 12, "#31554f", "#223632"]}
+          args={[Math.max(room.width, room.depth), 12, "#48484a", "#3a3a3c"]}
         />
         {room.speakers.map((s) => (
           <mesh key={s.id} position={s.position}>
@@ -31,10 +31,10 @@ export default function MeasurementRoom({
             <meshStandardMaterial
               color={
                 s.id === selected
-                  ? "#62e3c3"
+                  ? "#0a84ff"
                   : s.inputChannel === null
-                    ? "#ffb86b"
-                    : "#8fa3b0"
+                    ? "#ff9f0a"
+                    : "#98989f"
               }
             />
             <Html distanceFactor={10} position={[0, 0.25, 0]} center>
@@ -44,7 +44,7 @@ export default function MeasurementRoom({
         ))}
         <mesh position={room.listener}>
           <sphereGeometry args={[0.13, 16, 16]} />
-          <meshStandardMaterial color="#a3b5ff" />
+          <meshStandardMaterial color="#bf5af2" />
           <Html distanceFactor={10} position={[0, 0.3, 0]} center>
             <span className="speaker-label">LISTENER</span>
           </Html>

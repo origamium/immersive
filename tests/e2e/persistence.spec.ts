@@ -25,7 +25,7 @@ test("upgrades an existing v1 cache without losing recordings or settings", asyn
   });
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "部屋の音を、読み解く。" })
+    page.getByRole("heading", { name: "部屋の音響特性を測定" })
   ).toBeVisible();
   const stored = await page.evaluate(
     () =>

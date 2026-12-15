@@ -11,12 +11,8 @@ export function ObservationsPanel({
   return (
     <section className="panel">
       <h2>暗騒音の記録</h2>
-      <p className="muted">
-        入力回路の雑音を含む相対評価です。dBFSは音圧レベルではありません。同じ機器・チャンネル・向き・ゲインで比較してください。
-      </p>
-      {!observations.length && (
-        <p className="empty">「暗騒音を10秒測定」から記録できます。</p>
-      )}
+      <p className="muted">相対評価。dBFSは音圧レベルではありません。</p>
+      {!observations.length && <p className="empty">記録なし</p>}
       {observations.map((o) => (
         <details key={o.id}>
           <summary>

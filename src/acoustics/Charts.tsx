@@ -1,7 +1,7 @@
 import { useId } from "react";
 import type { AnalysisResult, ResponsePoint } from "./types";
 
-const colors = ["#62e3c3", "#ffb86b", "#a3b5ff", "#ed8cd3"];
+const colors = ["#0a84ff", "#ff9f0a", "#bf5af2", "#ff375f"];
 export function ResponseChart({
   curves,
   phase = false,
@@ -59,7 +59,7 @@ export function ResponseChart({
                 y={24}
                 width={x(Math.min(maxHz, supportedBand[0])) - 56}
                 height={216}
-                fill="#ffb86b"
+                fill="#ff9f0a"
                 opacity=".09"
               />
             )}
@@ -69,7 +69,7 @@ export function ResponseChart({
                 y={24}
                 width={760 - x(Math.max(minHz, supportedBand[1]))}
                 height={216}
-                fill="#ffb86b"
+                fill="#ff9f0a"
                 opacity=".09"
               />
             )}
@@ -107,7 +107,7 @@ export function ResponseChart({
               </title>
               <path
                 d={`M${x(m.hz)},24 V240`}
-                stroke={m.selected ? "#ffb86b" : "#657266"}
+                stroke={m.selected ? "#ff9f0a" : "#636366"}
                 strokeDasharray="3 4"
                 strokeWidth={m.selected ? 2 : 0.6}
               />
@@ -178,7 +178,7 @@ export function ImpulseChart({
             .map((p, i) => `${i ? "L" : "M"}${x(p.seconds)},${y(p.value)}`)
             .join(" ")}
           fill="none"
-          stroke="#62e3c3"
+          stroke="#0a84ff"
           strokeWidth="1"
         />
         <text x="50" y="240">

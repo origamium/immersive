@@ -25,9 +25,7 @@ export function App() {
           スピーカー配置
         </a>
       </nav>
-      <Suspense
-        fallback={<div className="app-loading">アプリを準備しています…</div>}
-      >
+      <Suspense fallback={<div className="app-loading">読み込み中…</div>}>
         {layoutView ? <SpeakerLayoutApp /> : <AcousticLab />}
       </Suspense>
     </>

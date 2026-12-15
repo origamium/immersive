@@ -77,7 +77,7 @@ test("imports an external response, exports, compares and preserves context afte
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "部屋の音を、読み解く。" })
+    page.getByRole("heading", { name: "部屋の音響特性を測定" })
   ).toBeVisible();
   await page
     .locator('input[type=file][accept=".txt,.csv,.frd"]')

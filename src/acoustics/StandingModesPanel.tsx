@@ -54,9 +54,6 @@ export function StandingModesPanel({
         <h2>定在波を調べる</h2>
         <span className="badge">20–300 Hz</span>
       </div>
-      <p className="muted">
-        破線は部屋寸法と温度からの予測です。実測にはスピーカーの特性も含まれます。ピーク、減衰、位置による変化を合わせて確認してください。
-      </p>
       <label>
         低域を比較する測定位置
         <select
@@ -124,9 +121,7 @@ export function StandingModesPanel({
         {level == null ? "帯域外" : `${level.toFixed(1)} dB（相対）`}
       </p>
       {isSM58(result.context) && frequency < 50 && (
-        <p className="note">
-          この周波数はSM58の仕様範囲外です。低いピークや暗騒音を正確に捉えられない可能性があります。
-        </p>
+        <p className="note">SM58の仕様範囲外です。</p>
       )}
       {validDecay.length > 1 && startLevel !== null ? (
         <figure className="chart">
@@ -143,7 +138,7 @@ export function StandingModesPanel({
                 </text>
               </g>
             ))}
-            <path d={decayPath} fill="none" stroke="#62e3c3" strokeWidth={2} />
+            <path d={decayPath} fill="none" stroke="#0a84ff" strokeWidth={2} />
             <text x={52} y={231}>
               0 ms
             </text>
@@ -152,15 +147,12 @@ export function StandingModesPanel({
             </text>
           </svg>
           <figcaption>
-            選択周波数の最初の窓を0
-            dBとした減衰。各時刻から0.5秒の窓、分解能は約2
+            最初の窓を0 dBとした減衰。窓0.5秒、分解能約2
             Hz。RT60ではありません。
           </figcaption>
         </figure>
       ) : (
-        <p className="muted">
-          この測定には減衰データがありません。スイープ測定で確認できます。
-        </p>
+        <p className="muted">減衰データなし</p>
       )}
       {comparison && comparisonWarnings(result, comparison).length > 0 && (
         <details>
@@ -175,7 +167,7 @@ export function StandingModesPanel({
       <p className="muted">
         測定位置: {result.context.positionName || "名称なし"} /{" "}
         {result.context.position.map((n) => n.toFixed(2)).join(", ")}{" "}
-        m。直方体近似の予測であり、壁材・開口・家具による変化は含みません。
+        m。直方体近似の予測です。
       </p>
     </section>
   );
