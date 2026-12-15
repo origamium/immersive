@@ -122,7 +122,7 @@ export async function analyzeLocalCapture(
     onProgress
   );
   result.localCaptureId = capture.id;
-  result.sessionId = capture.cloudSessionId ?? capture.id;
+  result.sessionId = capture.id;
   return result;
 }
 

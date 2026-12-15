@@ -2,7 +2,7 @@ import Foundation
 import HAP
 import DenonControl
 
-/// Pairing secrets never enter Supabase, web assets, or diagnostic exports.
+/// Pairing secrets never enter web assets or diagnostic exports.
 private final class PrivateHAPStorage: HAP.Storage {
     let file: URL
     init(_ file: URL) throws {

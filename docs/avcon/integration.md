@@ -6,7 +6,7 @@
 
 1. リポジトリで `npm run native:mac` を実行し、`native/build/Acoustic Lab.app` を開く。
 2. 「AVR / HomeKit」でAVRのIPを入力し「AVRに接続」。音声出力デバイスの選択は不要。
-3. Webから使う場合は「音響」タブでMacをSupabaseへペアリングし、Webの接続タブで承認する。その後「AVR / HomeKit」の「クラウド操作を開始」。
+3. iPhoneアプリから使う場合は、アプリの「機器」タブでAVRのIPを入力して接続する（iPhoneがAVRと直接話す。Macは不要）。
 4. WebのAVRタブに登録された機器が表示される。電源・音量・ミュート・入力はZone 1/2/3、サウンドモードとチャンネルトリムはメインゾーンが対象。
 5. ウィンドウを閉じてもサービスは継続する。明示的な停止は各タブ、アプリ終了はメニューバーのImmersive。「ログイン時に起動」は任意。
 
@@ -20,7 +20,7 @@ Macの「HomeKitを開始」を選び、同じLANにいるiPhoneのホームア�
 
 テレビ型アクセサリに入力切替、電源、ミュート、相対音量、明るさ操作による絶対音量を公開する。絶対音量の範囲は0〜98で、HomeKitの整数表示とWebの0.5刻み表示には分解能の差がある。サウンドモードスイッチは開始前に任意で有効化する。スイッチOFFは別モードを暗黙に選ばない。RemoteKeyは旧実装と同様に未対応。
 
-入力識別子とペアリング秘密情報はMacのApplication Support内に保持し、公開Web・Supabase・診断原本へ出さない。ペアリング済みになるとQRとコードを非表示にする。旧avconのHomeKit stateは移さず、新規登録する。
+入力識別子とペアリング秘密情報はMacのApplication Support内に保持し、公開Web・診断原本へ出さない。ペアリング済みになるとQRとコードを非表示にする。旧avconのHomeKit stateは移さず、新規登録する。
 
 ## 測定との結合
 
@@ -48,10 +48,10 @@ WebのAVRタブで「このAVRの条件を測定前後に取得する」を選�
 - 詳細スナップショットはDeviceinfo、各ゾーンLite XML、AppCommand、任意のHTTPS setup・telnet・UPnP・HEOSを読み取る。未知のsetup typeや書き込み型HEOSは送信しない。エラー発生時は取得済み原本とエラーを保持し、危険な照会を続行しない。
 - HTTPS setupは証明書のSHA-256をMacで確認・固定してから使う。旧実装の`verify=False`は引き継がない。
 - 長い診断は測定外に実行する。通常操作と共通キューを使い、緊急停止操作で診断中断を要求できる。既に実行中のネットワーク要求にはタイムアウトまでの遅れがある。
-- Web→Supabase→割り当てMac→LAN AVRの経路。テレビやレコーダーにAVR操作権限を付けない。
+- iPhoneアプリ→LAN AVRの経路（Web画面はアプリ内のブリッジで呼ぶ）。Apple TVにAVR操作権限を付けない。
 - 操作ID、期待revision、有効期限10秒、Macの永続台帳を使う。オフライン操作の積み残しは実行しない。送信後の応答喪失は結果不明とし、相対音量を自動再送しない。
 - 保存済み診断はWebの「保存済み診断を一覧」から取得し、ダウンロード時に保存時のSHA-256と照合する。
-- `avr_receivers`、`avr_observations`、`avr_operations`、`avr_snapshots` と非公開 `avr-private` bucketに保存する。クラウドのJWTやHomeKit秘密情報を診断へ含めない。
+- 操作ジャーナルは操作する端末（iPhoneまたはMac）のApplication Supportに保存する。HomeKit秘密情報を診断へ含めない。スナップショットはその場で表示・書き出しする（サーバーへは保存しない）。
 
 ## ローカルAPIとCLI
 
@@ -66,7 +66,7 @@ native/.build/debug/acoustic-lab avr operation operation.json
 
 書き込み要求にはUUIDの `id`、直前の `expectedRevision`、ISO日時の `createdAt` と `expiresAt`（最大10秒後）を含める。旧APIのURLは継承するが、無認証の旧クライアントをそのまま接続しない。スキーマは原文と欠落値を保持する新しい共通モデルを併記する。
 
-ローカル開発Web（localhost/127.0.0.1の5173/5187）では、Macの「ローカルAPIトークンをコピー」で取得したトークンをAVRタブへ入力して接続できる。トークンはWebのメモリ内に保持し、保存しない。測定前後の自動結合はクラウド経路を使う。
+ローカル開発Web（localhost/127.0.0.1の5173/5187）では、Macの「ローカルAPIトークンをコピー」で取得したトークンをAVRタブへ入力して接続できる。トークンはWebのメモリ内に保持し、保存しない。測定前後の自動結合はiPhoneアプリの経路を使う。
 
 `acoustic-lab avr mock-serve` は実機へ接続しないシミュレーター。観測に`simulated: true`を付け、測定証拠への採用を拒否する。APIの自動検証は `node scripts/test-avr-api.mjs`。テスト専用トークンはこのシミュレーターだけで利用できる。
 

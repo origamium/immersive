@@ -1,5 +1,7 @@
 > avcon原本からの移植資料（歴史的記録）。原本コミット: `dd8dc8a5ea09ed03b7548bc931305ad324875d17`。当時の実機観測・仮説を含み、現在の全環境での保証ではありません。IP/MAC表記は伏せています。現実装との差分は [移植状況](migration-status.md) を参照してください。
 
+> 2026-11-29: Supabaseを撤去した。この計画のうちSupabase経由（Web→Supabase→Mac→AVR）の部分は採用していない。AVRはiPhoneアプリから直接、または同じMac上のブラウザーからMacのループバックAPIで操作する。現在の構成は[architecture.md](../architecture.md)。
+
 # avcon プロダクト転換 技術プラン
 
 **対象**: DENON AVC-A110 制御ツール avcon の「Raspberry Pi 常設 OSS サーバー」から「Expo ネイティブアプリ + Supabase 有償プリセット配信」への転換

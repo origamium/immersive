@@ -1,128 +1,56 @@
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 @main
 struct AcousticIOSApp: App {
     var body: some Scene {
         WindowGroup {
-            SitePickerView()
+            TabView {
+                Tab("音響", systemImage: "waveform") { MeasurementWebView().ignoresSafeArea(edges: .bottom).preferredColorScheme(.dark) }
+                Tab("ディスプレイ", systemImage: "tv") { DisplayLabView() }
+                Tab("機器", systemImage: "appletvremote.gen4") { DevicesView() }
+            }
+            .task {
+                // `-pair <uri>` pairs at launch as a scanned code would (the simulator has no camera).
+                let args = ProcessInfo.processInfo.arguments
+                if let i = args.firstIndex(of: "-pair"), i + 1 < args.count { _ = try? LinkHub.shared.pair(uri: args[i + 1]) }
+                AvrHub.shared.resume()
+            }
         }
     }
 }
 
-struct SitePickerView: View {
-    @AppStorage("siteURL") private var savedSite = ""
-    @State private var draftSite = ""
-    @State private var errorMessage: String?
-
-    private var siteURL: URL? {
-        let value = savedSite.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: value), url.scheme == "https", url.host != nil else {
-            return nil
-        }
-        return url
-    }
-
-    var body: some View {
-        Group {
-            if let siteURL {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text(siteURL.host ?? "")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer()
-                        Button("接続先") { savedSite = "" }
-                            .font(.caption.weight(.medium))
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 38)
-                    MeasurementWebView(url: siteURL)
-                }
-                .ignoresSafeArea(edges: .bottom)
-                .id(siteURL.host)
-            } else {
-                setup
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    private var setup: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("IMMERSIVE / ACOUSTIC LAB")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.mint)
-            Text("測定コントローラー")
-                .font(.largeTitle.bold())
-            Text("Web画面でAVRを操作し、測定結果を確認できます。録音はこのiPhone/iPadのマイク入力を使います。")
-                .foregroundStyle(.secondary)
-            TextField("https://測定画面のURL", text: $draftSite)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(saveSite)
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red)
-            }
-            Button("測定画面を開く", action: saveSite)
-                .buttonStyle(.borderedProminent)
-            Text("HTTPSのWeb画面を入力してください。マイク許可は録音を開始した時だけ求めます。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(28)
-        .frame(maxWidth: 560, maxHeight: .infinity, alignment: .leading)
-        .background(Color(red: 0.055, green: 0.075, blue: 0.07))
-    }
-
-    private func saveSite() {
-        guard let url = URL(string: draftSite.trimmingCharacters(in: .whitespacesAndNewlines)),
-              url.scheme == "https", url.host != nil else {
-            errorMessage = "HTTPSのURLを入力してください。"
-            return
-        }
-        errorMessage = nil
-        savedSite = url.absoluteString
-    }
-}
-
+/// The Web screens built by `pnpm build`, bundled as `dist` and served from `lab://app/` so the data stays in this app.
 struct MeasurementWebView: UIViewRepresentable {
-    let url: URL
+    static let origin = (scheme: "lab", host: "app")
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(allowedHost: url.host ?? "")
-    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = "AcousticIOS/1"
         configuration.allowsInlineMediaPlayback = true
+        configuration.setURLSchemeHandler(BundledSite(), forURLScheme: Self.origin.scheme)
+        configuration.userContentController.addScriptMessageHandler(WebBridge(), contentWorld: .page, name: WebBridge.name)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.uiDelegate = context.coordinator
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.load(URLRequest(url: url))
+        webView.load(URLRequest(url: URL(string: "\(Self.origin.scheme)://\(Self.origin.host)/")!))
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        guard webView.url?.absoluteString != url.absoluteString else { return }
-        webView.load(URLRequest(url: url))
+    func updateUIView(_ webView: WKWebView, context: Context) {}
+
+    static func isBundled(_ origin: WKSecurityOrigin) -> Bool {
+        origin.protocol == Self.origin.scheme && origin.host == Self.origin.host
     }
 
     @MainActor
     final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
-        private let allowedHost: String
-
-        init(allowedHost: String) {
-            self.allowedHost = allowedHost
-        }
-
         func webView(
             _ webView: WKWebView,
             requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -130,9 +58,7 @@ struct MeasurementWebView: UIViewRepresentable {
             type: WKMediaCaptureType,
             decisionHandler: @escaping (WKPermissionDecision) -> Void
         ) {
-            guard origin.protocol == "https",
-                  origin.host.caseInsensitiveCompare(allowedHost) == .orderedSame,
-                  type == .microphone else {
+            guard MeasurementWebView.isBundled(origin), type == .microphone else {
                 decisionHandler(.deny)
                 return
             }
@@ -160,12 +86,33 @@ struct MeasurementWebView: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if target.scheme == "https",
-               target.host?.caseInsensitiveCompare(allowedHost) == .orderedSame {
+            if target.scheme == MeasurementWebView.origin.scheme, target.host == MeasurementWebView.origin.host {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
             }
         }
     }
+}
+
+/// Serves files from the bundled `dist`. Unknown paths get `index.html` (client-side routes such as `/visualizer`).
+final class BundledSite: NSObject, WKURLSchemeHandler {
+    private let root = Bundle.main.resourceURL!.appendingPathComponent("dist", isDirectory: true).standardizedFileURL
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
+        var file = root.appendingPathComponent(url.path).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        if !file.path.hasPrefix(root.path + "/") || !FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) || isDirectory.boolValue {
+            file = root.appendingPathComponent("index.html")
+        }
+        guard let data = try? Data(contentsOf: file) else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
+        let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                        headerFields: ["Content-Type": type, "Content-Length": "\(data.count)", "Cache-Control": "no-cache"])!)
+        task.didReceive(data)
+        task.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }

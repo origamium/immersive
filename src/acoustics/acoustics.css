@@ -105,7 +105,8 @@
 @media (max-width: 650px) {
   .acoustic-app main { padding: 76px 17px 25px; }
   .acoustic-app .topbar { padding-right: 20px; }
-  .acoustic-app .sidebar { background: rgb(13 19 26 / 96%); }
+  .acoustic-app .sidebar { background: rgb(13 19 26 / 96%); padding-top: 0; }
+  .acoustic-app .sidebar nav { gap: 0; margin-top: 0; }
   .acoustic-app .sidebar nav button.active { background: transparent; }
   .acoustic-app .sidebar nav button.active::before { top: 0; right: 27%; bottom: auto; left: 27%; width: auto; height: 2px; }
   .acoustic-app .measurement-grid { grid-template-columns: 1fr; }

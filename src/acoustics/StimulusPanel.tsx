@@ -1,7 +1,6 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { useState } from "react";
-import { uploadFile } from "./cloud";
+import { useCallback, useEffect, useState } from "react";
 import { download } from "./export";
+import { hasNative, native, type StimulusRecord } from "./native";
 import type { MeasurementContext } from "./types";
 
 const mediaProfiles = [
@@ -22,36 +21,43 @@ const mediaProfiles = [
   },
 ] as const;
 
+/** Test media kept by the iPhone app and sent to the Apple TV when measuring. */
 export function StimulusPanel({
-  client,
-  workspace,
   context,
-  url,
-  publicKey,
   task,
 }: {
-  client: SupabaseClient | null;
-  workspace: string;
   context: MeasurementContext;
-  url: string;
-  publicKey: string;
   task: (fn: () => Promise<void>) => void;
 }) {
-  const [asset, setAsset] = useState(""),
+  const [records, setRecords] = useState<StimulusRecord[]>([]),
+    [selected, setSelected] = useState(""),
     [method, setMethod] = useState(""),
     [route, setRoute] = useState(""),
     [mediaProfile, setMediaProfile] =
       useState<(typeof mediaProfiles)[number]["value"]>("stereo"),
-    [uploadedMediaProfile, setUploadedMediaProfile] = useState(""),
     [markers, setMarkers] = useState(false),
     [status, setStatus] = useState("");
+  const available = hasNative();
+  const reload = useCallback(async () => {
+    if (available) setRecords(await native<StimulusRecord[]>("stimulus.list"));
+  }, [available]);
+  useEffect(() => {
+    void reload().catch((e) =>
+      setStatus(e instanceof Error ? e.message : String(e))
+    );
+  }, [reload]);
+  const record = records.find((r) => r.id === selected);
   return (
     <section className="panel">
       <h2>Apple TVの検証素材</h2>
       <p className="muted">
         選択中の {context.speakerId}{" "}
-        に対応するテスト素材を登録します。作成時のスイープ設定・基準スピーカーを一致させてください。有料コーデックや外部素材は同梱しません。
+        に対応するテスト素材をこのiPhoneに登録します。作成時のスイープ設定・基準スピーカーを一致させてください。測定の時にApple
+        TVへ送ります。有料コーデックや外部素材は同梱しません。
       </p>
+      {!available && (
+        <p className="muted">素材の登録はiPhoneアプリの中で使えます。</p>
+      )}
       <label>
         音源形式
         <select
@@ -83,46 +89,37 @@ export function StimulusPanel({
         >
           素材作成用の条件 JSON
         </button>
-        <label className="file-button">
+        <button
+          type="button"
+          disabled={!available}
+          onClick={() =>
+            task(async () => {
+              const added = await native<StimulusRecord>("stimulus.import", {
+                mediaProfile,
+                context,
+              });
+              await reload();
+              setSelected(added.id);
+              setStatus(
+                `${mediaProfiles.find((x) => x.value === added.mediaProfile)?.label}素材を登録しました。測定画面の検証モードで割り当てを確認してください。`
+              );
+            })
+          }
+        >
           MP4 / M4A / MOV / EC3 を登録
-          <input
-            type="file"
-            accept=".mp4,.m4a,.mov,.ec3"
-            disabled={!client || !workspace}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f && client)
-                task(async () => {
-                  const id = await uploadFile(
-                    client,
-                    workspace,
-                    context,
-                    f,
-                    "stimulus",
-                    url,
-                    publicKey,
-                    (p) => setStatus(`保存中 ${p.toFixed(0)}%`),
-                    mediaProfile
-                  );
-                  setAsset(id);
-                  setUploadedMediaProfile(mediaProfile);
-                  setStatus(
-                    `${mediaProfiles.find((x) => x.value === mediaProfile)?.label}素材を登録しました。測定画面の検証モードで割り当てを確認してください。`
-                  );
-                });
-            }}
-          />
-        </label>
+        </button>
       </div>
       <label>
-        アセットID
-        <input
-          value={asset}
-          onChange={(e) => {
-            setAsset(e.target.value);
-            setUploadedMediaProfile("");
-          }}
-        />
+        素材
+        <select value={selected} onChange={(e) => setSelected(e.target.value)}>
+          <option value="">選択してください</option>
+          {records.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.filename} · {r.context.speakerId} ·{" "}
+              {r.channelMappingVerified ? "検証済み" : "未検証"}
+            </option>
+          ))}
+        </select>
       </label>
       <label>
         検証した経路・設定
@@ -151,27 +148,26 @@ export function StimulusPanel({
       <button
         type="button"
         disabled={
-          !client ||
-          !workspace ||
-          !asset ||
+          !available ||
+          !record ||
           method.length < 20 ||
           route.length < 5 ||
           !markers
         }
         onClick={() =>
           task(async () => {
-            if (!client) return;
-            const { error } = await client.rpc("validate_stimulus", {
-              aid: asset,
+            if (!record) return;
+            await native("stimulus.validate", {
+              id: record.id,
               evidence: {
                 speakers: [context.speakerId],
                 method,
                 route,
                 markersVerified: markers,
-                mediaProfile: uploadedMediaProfile || mediaProfile,
+                mediaProfile: record.mediaProfile,
               },
             });
-            if (error) throw error;
+            await reload();
             setStatus(
               `${context.speakerId} の検証記録を保存しました。経路・設定が変わったら再検証してください。`
             );

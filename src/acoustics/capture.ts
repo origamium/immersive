@@ -18,7 +18,7 @@ export interface CaptureOptions {
   audioContext?: AudioContext;
   inputChannel?: number;
   purpose?: "sweep" | "ambient" | "manual";
-  analysisOwner?: "browser" | "cloud";
+  analysisOwner?: "browser";
   onPreview?: (preview: InputPreview) => void;
 }
 
@@ -441,7 +441,7 @@ export class Recorder {
       this.capture = {
         ownerTabId: captureTabId(),
         purpose: options.purpose ?? "manual",
-        analysisOwner: options.analysisOwner ?? "cloud",
+        analysisOwner: options.analysisOwner ?? "browser",
         id: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
         context: session.measurement,

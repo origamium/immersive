@@ -1,88 +1,345 @@
-import SwiftUI
 import AVKit
 import AcousticTransport
+import CoreImage.CIFilterBuiltins
+import CryptoKit
+import DisplayCore
+import SwiftUI
 
-@MainActor final class TVEndpoint:ObservableObject {
-    @Published var url=UserDefaults.standard.string(forKey:"supabaseURL") ?? ""
-    @Published var key=UserDefaults.standard.string(forKey:"supabasePublicKey") ?? ""
-    @Published var code=""
-    @Published var status="Webアプリでペアリングし、検証済み素材を選択してください。"
-    @Published var active=false
-    @Published var player:AVPlayer?
-    @Published var mediaProfile=""
-    private var deviceID=UserDefaults.standard.string(forKey:"deviceID") ?? ""
-    private var task:Task<Void,Never>?
-    private var prepared:String?,playing:String?,leaseDeadline=Date.distantPast,preparedUntil=Date.distantPast
-    private var watchdog:Timer?
-    private var observers=[NSObjectProtocol]()
-    private func save() {UserDefaults.standard.set(url,forKey:"supabaseURL");UserDefaults.standard.set(key,forKey:"supabasePublicKey");UserDefaults.standard.set(deviceID,forKey:"deviceID")}
-    func pair() {Task{do{let c=try CloudClient(url:url,key:key);let p=try await c.pair(name:"Apple TV 4K",kind:"tv");deviceID=p["deviceId"] as? String ?? "";code=p["code"] as? String ?? "";save();status="接続タブでコードを承認してください。"}catch{status=error.localizedDescription}}}
-    func stopPlayback() {player?.pause();player=nil;mediaProfile="";playing=nil;prepared=nil;leaseDeadline = .distantPast}
-    func stop() {task?.cancel();watchdog?.invalidate();watchdog=nil;stopPlayback();active=false;observers.forEach{NotificationCenter.default.removeObserver($0)};observers=[]}
+/// Playback endpoint for the paired iPhone: verified test media for acoustics, pattern programs for Display Lab.
+@MainActor final class TVEndpoint: ObservableObject {
+    @Published var status = "受信を開始すると、iPhoneから操作できます。"
+    @Published var active = false
+    @Published var connected = 0
+    @Published var player: AVPlayer?
+    @Published var mediaProfile = ""
+    @Published var displayRun: PatternRun?
+    @Published var pairingQR: UIImage?
+    /// True from the cover appearing until its dismissal has finished.
+    var coverUp = false
+
+    private let name = UIDevice.current.name
+    private var server: LinkServer?
+    private let lease = LinkLease()
+    private var watchdog: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private var prepared = false, playing = false, preparedUntil = Date.distantPast
+    private var lastLedger: Ledger?
+    private var uploads: [String: (handle: FileHandle, url: URL, bytes: Int, written: Int, hash: SHA256, ext: String)] = [:]
+
+    init() {
+        clearAssets()
+        showPairing()
+    }
+
+    /// Media the iPhone sent for this connection. The iPhone keeps the originals; nothing here outlives the connection.
+    private let assets = FileManager.default.temporaryDirectory.appendingPathComponent("assets", isDirectory: true)
+
+    private func clearAssets() {
+        uploads.values.forEach { try? $0.handle.close() }
+        uploads = [:]
+        try? FileManager.default.removeItem(at: assets)
+        try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+    }
+
     func start() {
-        guard !deviceID.isEmpty else{status="ペアリングが必要です";return};save();active=true
-        for name in [AVAudioSession.interruptionNotification,AVAudioSession.routeChangeNotification,UIApplication.didEnterBackgroundNotification] {observers.append(NotificationCenter.default.addObserver(forName:name,object:nil,queue:.main){[weak self] _ in Task{@MainActor in self?.stopPlayback();self?.status="音声経路またはアプリ状態の変化で停止しました"}})}
-        watchdog=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in Task{@MainActor in guard let self else{return};if self.playing != nil && Date()>self.leaseDeadline {self.stopPlayback();self.status="通信リース切れで停止"};if self.prepared != nil && self.playing==nil && Date()>self.preparedUntil {self.stopPlayback()}}}
-        task=Task {do {let client=try CloudClient(url:url,key:key);var tick=0
-            while !Task.isCancelled {
-                do {
-                    guard let device=try await client.device(deviceID),device["revoked_at"] is NSNull,device["workspace_id"] is String else{stopPlayback();try await Task.sleep(for:.seconds(2));continue}
-                    if tick%5==0 {let audio=AVAudioSession.sharedInstance();try await client.heartbeat(deviceID,caps:["schemaVersion":1,"deviceId":deviceID,"name":"Apple TV 4K","platform":"tvOS","requestedRate":NSNull(),"actualRate":audio.sampleRate,"channels":audio.outputNumberOfChannels,"physicalBits":NSNull(),"supportedRates":[],"verification":"api","notes":["\(UIDevice.current.systemVersion)","AVPlayerの音声出力。Atmos表示は14ch分離の証明ではありません。","高さ出力はアセットと接続経路ごとの検証が必要。"]])};tick+=1
-                    if let id=playing {let rows=try await client.request("/rest/v1/commands?id=eq.\(id)&select=lease_until") as? [[String:Any]];let remaining=(parseDate(rows?.first?["lease_until"]) ?? .distantPast).timeIntervalSince(await client.serverNow());if remaining<=0 {stopPlayback()}else{leaseDeadline=Date().addingTimeInterval(min(5,remaining))}}
-                    for command in try await client.commands(deviceID) {
-                        guard let id=command["id"] as? String,let sid=command["session_id"] as? String else{continue}
-                        let sessions=try await client.request("/rest/v1/measurement_sessions?id=eq.\(sid)&select=*") as? [[String:Any]]
-                        guard let session=sessions?.first,session["generation"] as? Int==command["generation"] as? Int else{continue}
-                        do {switch command["action"] as? String {
-                        case "prepare":
-                            guard playing==nil,session["state"] as? String=="preparing",let aid=dictionary(command["payload"])["assetId"] as? String,!aid.isEmpty else{throw CloudError.message("No stimulus asset or invalid preparation state")}
-                            let trial=dictionary(command["payload"])["validationOnly"] as? Bool==true
-                            let artifacts=try await client.request("/rest/v1/artifacts?id=eq.\(aid)&select=*") as? [[String:Any]];guard let artifact=artifacts?.first,artifact["kind"] as? String=="stimulus",(artifact["status"] as? String=="verified" || (trial && artifact["status"] as? String=="ready")) else{throw CloudError.message("Stimulus channel mapping has not been verified")}
-                            let manifest=dictionary(artifact["manifest"]),context=dictionary(session["context"]),assetContext=dictionary(manifest["context"]),validation=dictionary(manifest["validation"])
-                            switch manifest["mediaProfile"] as? String {
-                            case "stereo": mediaProfile="Stereo"
-                            case "multiCh": mediaProfile="Multi Ch In"
-                            case "dolbyAtmos": mediaProfile="Dolby Atmos"
-                            default: mediaProfile="形式未分類の旧素材"
-                            }
-                            let expected=dictionary(context["profile"]), encoded=dictionary(assetContext["profile"])
-                            guard let speaker=context["speakerId"] as? String,assetContext["speakerId"] as? String==speaker,["sampleRate","sweepSeconds","startHz","endHz","amplitudeDBFS"].allSatisfy({(expected[$0] as? Double)==(encoded[$0] as? Double)}),(assetContext["referenceSpeaker"] as? String)==(context["referenceSpeaker"] as? String) else {throw CloudError.message("Stimulus does not match speaker / sweep profile / timing reference")}
-                            if !trial {
-                                let profileMatches:Bool
-                                if let declared=manifest["mediaProfile"] as? String {profileMatches=validation["mediaProfile"] as? String==declared}else{profileMatches=true}
-                                guard manifest["channelMappingVerified"] as? Bool==true,validation["markersVerified"] as? Bool==true,(validation["speakers"] as? [String])?.contains(speaker)==true,profileMatches else {throw CloudError.message("Stimulus format, channel mapping, and route must be validated first")}
-                            }
-
-                            let cache=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("AcousticLab");let bytes=try await client.readArtifact(artifact,cache:cache.appendingPathComponent("parts"));let ext=URL(fileURLWithPath:manifest["filename"] as? String ?? "asset.mp4").pathExtension.lowercased();guard ["mp4","m4a","mov","ec3"].contains(ext) else{throw CloudError.message("Unsupported AVPlayer asset container")}
-                            let file=cache.appendingPathComponent("\(aid).\(ext)");try bytes.write(to:file,options:.atomic)
-                            let audio=AVAudioSession.sharedInstance();try audio.setCategory(.playback,mode:.moviePlayback);try audio.setActive(true)
-                            let asset=AVURLAsset(url:file);guard try await asset.load(.isPlayable) else{throw CloudError.message("AVPlayer cannot play this asset")}
-                            let duration=try await asset.load(.duration).seconds;guard duration>1,duration<90 else{throw CloudError.message("Invalid test asset duration")}
-                            player=AVPlayer(playerItem:AVPlayerItem(asset:asset));player?.volume=1;player?.automaticallyWaitsToMinimizeStalling=false;prepared=sid;preparedUntil=Date().addingTimeInterval(25)
-                            try await client.ack(id,["ready":true,"duration":duration]);status="申告形式: \(mediaProfile) · 検証済み・再生待ち"
-                        case "start":
-                            guard prepared==sid,playing==nil,session["state"] as? String=="playing" else{throw CloudError.message("No matching prepared asset")}
-                            let remaining=(parseDate(command["lease_until"]) ?? .distantPast).timeIntervalSince(await client.serverNow());guard remaining>0 else{throw CloudError.message("Expired start lease")};leaseDeadline=Date().addingTimeInterval(min(5,remaining));playing=id;player?.play();try await client.ack(id,["playing":true]);status="テスト信号を再生中"
-                        case "stop":stopPlayback();try await client.ack(id,["stopped":true]);status="停止"
-                        default:try await client.ack(id,["error":"Unsupported action"])
-                        }}catch{stopPlayback();try? await client.ack(id,["ready":false,"playing":false,"error":error.localizedDescription]);status=error.localizedDescription}
-                    }
-                }catch{stopPlayback();status=error.localizedDescription}
-                try await Task.sleep(for:.seconds(1))
+        do {
+            let server = LinkServer(pairing: try LinkIdentity.load(name: name, kind: .tv)) { [weak self] op, body in
+                guard let self else { throw TransportError.message("Apple TVの受信が停止しています") }
+                return try await self.handle(op, body)
             }
-        }catch{status=error.localizedDescription};stopPlayback();active=false}
+            server.onConnections = { [weak self] count in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.connected = count
+                    if count == 0, self.busy { self.halt("iPhoneとの接続が切れたため停止しました") }
+                    else { self.status = count > 0 ? "iPhoneと接続中" : "iPhoneからの接続を待っています" }
+                    if count == 0 { self.clearAssets() }
+                }
+            }
+            server.onFailure = { [weak self] message in Task { @MainActor in self?.status = "待ち受けに失敗: \(message)" } }
+            try server.start()
+            self.server = server
+            active = true
+            status = "iPhoneからの接続を待っています"
+            for name in [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification, UIApplication.didEnterBackgroundNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in if self?.playing == true { self?.halt("音声経路またはアプリ状態の変化で停止しました") } }
+                })
+            }
+            watchdog = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if (self.playing || self.displayRun?.phase == .running) && self.lease.expired { self.halt("リース切れで停止しました") }
+                    if self.prepared && !self.playing && Date() > self.preparedUntil { self.halt("準備の有効期限が切れました") }
+                }
+            }
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    func stop() {
+        halt(nil)
+        watchdog?.invalidate()
+        watchdog = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
+        server?.stop()
+        server = nil
+        clearAssets()
+        active = false
+        connected = 0
+        status = "受信を停止しました"
+    }
+
+    /// A new key: every iPhone has to scan the code again.
+    func resetPairing() {
+        do {
+            _ = try LinkIdentity.reset(name: name, kind: .tv)
+            showPairing()
+            status = "ペアリングをやり直しました。iPhoneで新しいコードを読み取ってください。"
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    private func showPairing() {
+        guard let pairing = try? LinkIdentity.load(name: name, kind: .tv) else { return }
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(pairing.uri.utf8)
+        if let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+           let cg = CIContext().createCGImage(output, from: output.extent) { pairingQR = UIImage(cgImage: cg) }
+    }
+
+    private var busy: Bool { prepared || playing || displayRun != nil }
+
+    private func halt(_ reason: String?) {
+        player?.pause()
+        player = nil
+        mediaProfile = ""
+        prepared = false
+        playing = false
+        lease.clear()
+        displayRun?.stop()
+        if let reason { status = reason }
+    }
+
+    private func handle(_ op: String, _ body: [String: Any]) async throws -> [String: Any] {
+        switch op {
+        case "hello":
+            let audio = AVAudioSession.sharedInstance(), screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
+            let display = DisplayCapabilities(routes: DisplayRoute.allCases, eligibleForHDRPlayback: AVPlayer.eligibleForHDRPlayback,
+                                              criteriaMatchingEnabled: keyWindow()?.avDisplayManager.isDisplayCriteriaMatchingEnabled ?? false,
+                                              maximumFramesPerSecond: screen?.maximumFramesPerSecond ?? 0, systemVersion: UIDevice.current.systemVersion)
+            return ["kind": "tv", "name": name, "capabilities": [
+                "platform": "tvOS", "systemVersion": UIDevice.current.systemVersion, "actualRate": audio.sampleRate,
+                "channels": audio.outputNumberOfChannels,
+                "notes": ["AVPlayerの音声出力。Atmos表示は14ch分離の証明ではありません。", "高さ出力はアセットと接続経路ごとの検証が必要。"],
+                "display": try JSON.object(display),
+            ]]
+        case "asset.has":
+            return ["present": asset(body["sha256"] as? String ?? "") != nil]
+        case "asset.begin":
+            return try beginUpload(body)
+        case "asset.chunk":
+            return try writeChunk(body)
+        case "asset.end":
+            return try finishUpload(body)
+        case "prepare":
+            guard !busy else { throw TransportError.message("別の再生・表示を準備中です") }
+            lastLedger = nil
+            do { return body["kind"] as? String == "display" ? try await prepareDisplay(body) : try await prepareAcoustic(body) }
+            catch { mediaProfile = ""; throw error }
+        case "start":
+            if let run = displayRun {
+                guard run.phase == .ready else { throw TransportError.message("表示の準備ができていません") }
+                lease.renew()
+                run.start()
+                status = "パターンを表示中"
+                return ["playing": true]
+            }
+            guard prepared, !playing, let player else { throw TransportError.message("準備済みの素材がありません") }
+            lease.renew()
+            playing = true
+            player.play()
+            status = "テスト信号を再生中"
+            return ["playing": true]
+        case "renew":
+            guard playing || displayRun?.phase == .running else { throw TransportError.message("再生していません") }
+            lease.renew()
+            return ["leaseSeconds": 5]
+        case "stop":
+            halt("停止")
+            if let lastLedger { return ["stopped": true, "ledger": try JSON.object(lastLedger)] }
+            return ["stopped": true]
+        default:
+            throw TransportError.message("未対応の操作です: \(op)")
+        }
+    }
+
+    // MARK: Display Lab
+
+    private func prepareDisplay(_ body: [String: Any]) async throws -> [String: Any] {
+        let payload = try JSON.decode(PreparePayload.self, from: body)
+        try payload.program.validate()
+        // A run assigned while the previous cover is still dismissing never gets its view on screen.
+        for _ in 0..<50 where coverUp { try await Task.sleep(for: .milliseconds(100)) }
+        guard !coverUp else { throw TransportError.message("前の表示を閉じられませんでした") }
+        guard !busy else { throw TransportError.message("別の再生・表示を準備中です") }
+        let run = PatternRun(program: payload.program, route: payload.route ?? .metal)
+        run.onFinish = { [weak self, weak run] ledger in
+            guard let self else { return }
+            lastLedger = ledger
+            lease.clear()
+            if displayRun === run { displayRun = nil }
+        }
+        displayRun = run
+        status = "表示を準備中"
+        // The full-screen view prepares the run once it is on screen.
+        for _ in 0..<300 {
+            if run.phase == .ready, let status = run.status { return ["ready": true, "display": try JSON.object(status)] }
+            if run.phase == .finished { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let reason = run.error ?? "表示の準備がタイムアウトしました"
+        halt(reason)
+        throw TransportError.message(reason)
+    }
+
+    // MARK: Acoustics
+
+    private func prepareAcoustic(_ body: [String: Any]) async throws -> [String: Any] {
+        let context = dictionary(body["context"]), manifest = dictionary(body["asset"])
+        let trial = body["validationOnly"] as? Bool == true
+        guard let sha = manifest["sha256"] as? String, let file = asset(sha) else { throw TransportError.message("素材がApple TVにありません。iPhoneから送ってください") }
+        let assetContext = dictionary(manifest["context"]), validation = dictionary(manifest["validation"])
+        switch manifest["mediaProfile"] as? String {
+        case "stereo": mediaProfile = "Stereo"
+        case "multiCh": mediaProfile = "Multi Ch In"
+        case "dolbyAtmos": mediaProfile = "Dolby Atmos"
+        default: mediaProfile = "形式未分類の素材"
+        }
+        let expected = dictionary(context["profile"]), encoded = dictionary(assetContext["profile"])
+        guard let speaker = context["speakerId"] as? String, assetContext["speakerId"] as? String == speaker,
+              ["sampleRate", "sweepSeconds", "startHz", "endHz", "amplitudeDBFS"].allSatisfy({ key in (expected[key] as? Double).map { $0 == encoded[key] as? Double } == true }),
+              (assetContext["referenceSpeaker"] as? String) == (context["referenceSpeaker"] as? String) else {
+            throw TransportError.message("素材がスピーカー・スイープ設定・時間基準と一致しません")
+        }
+        if !trial {
+            let declared = manifest["mediaProfile"] as? String
+            guard manifest["channelMappingVerified"] as? Bool == true, validation["markersVerified"] as? Bool == true,
+                  (validation["speakers"] as? [String])?.contains(speaker) == true,
+                  declared == nil || validation["mediaProfile"] as? String == declared else {
+                throw TransportError.message("素材の形式・チャンネル割当て・経路を先に検証してください")
+            }
+        }
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.playback, mode: .moviePlayback)
+        try audio.setActive(true)
+        let item = AVURLAsset(url: file)
+        guard try await item.load(.isPlayable) else { throw TransportError.message("AVPlayerで再生できない素材です") }
+        let duration = try await item.load(.duration).seconds
+        guard duration > 1, duration < 90 else { throw TransportError.message("素材の長さが範囲外です") }
+        let player = AVPlayer(playerItem: AVPlayerItem(asset: item))
+        player.volume = 1
+        player.automaticallyWaitsToMinimizeStalling = false
+        self.player = player
+        prepared = true
+        preparedUntil = Date().addingTimeInterval(25)
+        status = "申告形式: \(mediaProfile) · \(trial ? "検証モード" : "検証済み")・再生待ち"
+        return ["ready": true, "duration": duration]
+    }
+
+    private func asset(_ sha: String) -> URL? {
+        guard sha.count == 64, sha.allSatisfy({ "0123456789abcdef".contains($0) }) else { return nil }
+        return (try? FileManager.default.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil))?
+            .first { $0.deletingPathExtension().lastPathComponent == sha }
+    }
+
+    private func beginUpload(_ body: [String: Any]) throws -> [String: Any] {
+        guard let sha = body["sha256"] as? String, sha.count == 64, let bytes = body["bytes"] as? Int, bytes > 0, bytes <= 512 * 1024 * 1024,
+              let ext = (body["filename"] as? String).map({ URL(fileURLWithPath: $0).pathExtension.lowercased() }),
+              ["mp4", "m4a", "mov", "ec3"].contains(ext) else { throw TransportError.message("素材の情報が不正です") }
+        if asset(sha) != nil { return ["present": true] }
+        if let stale = uploads.removeValue(forKey: sha) { try? stale.handle.close() }
+        let url = assets.appendingPathComponent("\(sha).partial")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        uploads[sha] = (try FileHandle(forWritingTo: url), url, bytes, 0, SHA256(), ext)
+        return ["present": false]
+    }
+
+    private func writeChunk(_ body: [String: Any]) throws -> [String: Any] {
+        guard let sha = body["sha256"] as? String, var upload = uploads[sha], let offset = body["offset"] as? Int, offset == upload.written,
+              let data = (body["data"] as? String).flatMap({ Data(base64Encoded: $0) }), upload.written + data.count <= upload.bytes else {
+            throw TransportError.message("素材の送信順序が不正です")
+        }
+        try upload.handle.write(contentsOf: data)
+        upload.hash.update(data: data)
+        upload.written += data.count
+        uploads[sha] = upload
+        return ["written": upload.written]
+    }
+
+    private func finishUpload(_ body: [String: Any]) throws -> [String: Any] {
+        guard let sha = body["sha256"] as? String, let upload = uploads.removeValue(forKey: sha) else { throw TransportError.message("送信中の素材がありません") }
+        try upload.handle.close()
+        let digest = upload.hash.finalize().map { String(format: "%02x", $0) }.joined()
+        guard upload.written == upload.bytes, digest == sha else {
+            try? FileManager.default.removeItem(at: upload.url)
+            throw TransportError.message("素材のSHA-256が一致しません")
+        }
+        try FileManager.default.moveItem(at: upload.url, to: assets.appendingPathComponent("\(sha).\(upload.ext)"))
+        return ["present": true]
+    }
+
+    private func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     }
 }
-struct TVView:View {
-    @StateObject private var model=TVEndpoint()
-    var body:some View {VStack(alignment:.leading,spacing:24){Text("IMMERSIVE / ACOUSTIC LAB").font(.caption).foregroundStyle(.mint);Text("Apple TV endpoint").font(.largeTitle);Text("AVC-A110 · 7.1.6 / validated media playback").foregroundStyle(.secondary)
-        if !model.active {TextField("Supabase URL",text:$model.url).textInputAutocapitalization(.never).autocorrectionDisabled();SecureField("Publishable key",text:$model.key).textInputAutocapitalization(.never);HStack{Button("ペアリング"){model.pair()};Text(model.code).font(.title.monospaced())}}
-        Button(model.active ? "受信・再生を停止":"受信を開始"){if model.active{model.stop()}else{model.start()}}
-        if !model.mediaProfile.isEmpty {Text("申告形式: \(model.mediaProfile)").font(.headline).foregroundStyle(.mint)}
-        Text(model.status).foregroundStyle(.mint)
-        Text("高さチャンネルの分離、時間基準マーカー、接続経路を確認した素材だけを再生します。Atmos表示だけでは検証完了になりません。").font(.callout).foregroundStyle(.secondary)
-        if let player=model.player {VideoPlayer(player:player).frame(height:160)}
-        Spacer()
-    }.padding(70).preferredColorScheme(.dark).onDisappear{model.stop()}}
+
+struct TVView: View {
+    @StateObject private var model = TVEndpoint()
+    @State private var checking = DisplayCheckView.launchRequest != nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 60) {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("IMMERSIVE / ACOUSTIC LAB").font(.caption).foregroundStyle(.mint)
+                Text("Apple TV endpoint").font(.largeTitle)
+                Text("AVC-A110 · 7.1.6 / validated media playback · Display Lab").foregroundStyle(.secondary)
+                HStack {
+                    Button(model.active ? "受信・再生を停止" : "受信を開始") { model.active ? model.stop() : model.start() }
+                    if !model.active {
+                        Button("出力確認") { checking = true }
+                        Button("ペアリングをやり直す") { model.resetPairing() }
+                    }
+                }
+                if !model.mediaProfile.isEmpty { Text("申告形式: \(model.mediaProfile)").font(.headline).foregroundStyle(.mint) }
+                Text(model.status).foregroundStyle(.mint)
+                Text("高さチャンネルの分離、時間基準マーカー、接続経路を確認した素材だけを再生します。Atmos表示だけでは検証完了になりません。")
+                    .font(.callout).foregroundStyle(.secondary)
+                if let player = model.player { VideoPlayer(player: player).frame(height: 160) }
+                Spacer()
+            }
+            if let qr = model.pairingQR {
+                VStack(spacing: 16) {
+                    Image(uiImage: qr).interpolation(.none).resizable().frame(width: 360, height: 360)
+                    Text("iPhoneアプリの「機器」で読み取ってペアリング").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(70)
+        .preferredColorScheme(.dark)
+        .onDisappear { model.stop() }
+        // `-receive` starts listening at launch (simulator checks without the remote).
+        .onAppear { if ProcessInfo.processInfo.arguments.contains("-receive"), !model.active { model.start() } }
+        .fullScreenCover(isPresented: $checking) { DisplayCheckView { checking = false } }
+        .fullScreenCover(item: $model.displayRun, onDismiss: { model.coverUp = false }) { run in
+            PatternRunView(run: run, autoStart: false) {}.onAppear { model.coverUp = true }
+        }
+    }
 }
-@main struct AcousticTVApp:App {var body:some Scene {WindowGroup{TVView()}}}
+
+@main struct AcousticTVApp: App {
+    var body: some Scene { WindowGroup { TVView() } }
+}

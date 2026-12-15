@@ -1,7 +1,5 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { syncCapture, syncResult } from "./cloud";
 import { initialContext } from "./defaults";
 import {
   exportBackup,
@@ -191,52 +189,8 @@ describe("local measurement backups", () => {
   });
 });
 
-describe("cloud capture boundary", () => {
-  it.each([
-    { purpose: "ambient" as const },
-    { purpose: "manual" as const },
-    { purpose: "sweep" as const, analysisOwner: "browser" as const },
-  ])("never queues local-only recordings: %j", async (metadata) => {
-    const { capture } = fixture();
-    delete capture.purpose;
-    delete capture.analysisOwner;
-    Object.assign(capture, metadata);
-    const from = vi.fn();
-    await expect(
-      syncCapture(
-        { from } as unknown as SupabaseClient,
-        "workspace",
-        capture,
-        "",
-        "",
-        vi.fn()
-      )
-    ).rejects.toThrow("端末内");
-    expect(from).not.toHaveBeenCalled();
-    expect(memory.size).toBe(0);
-  });
-
-  it("keeps legacy captures eligible for the existing upload path", async () => {
-    const { capture } = fixture();
-    delete capture.purpose;
-    delete capture.analysisOwner;
-    const from = vi.fn(() => {
-      throw new Error("cloud reached");
-    });
-    await expect(
-      syncCapture(
-        { from } as unknown as SupabaseClient,
-        "workspace",
-        capture,
-        "",
-        "",
-        vi.fn()
-      )
-    ).rejects.toThrow("cloud reached");
-    expect(from).toHaveBeenCalledWith("measurement_sessions");
-  });
-
-  it("syncs a browser result while retaining local PCM provenance", async () => {
+describe("export boundary", () => {
+  it("applies the microphone limitation to stored results on export", () => {
     const { capture } = fixture();
     const result: AnalysisResult = {
       schemaVersion: 1,
@@ -259,45 +213,7 @@ describe("cloud capture boundary", () => {
       rawArtifactId: null,
       localCaptureId: capture.id,
     };
-    const insertResult = vi.fn().mockResolvedValue({ error: null });
-    const from = vi.fn((table: string) =>
-      table === "measurement_sessions"
-        ? {
-            insert: () => ({
-              select: () => ({
-                single: async () => ({
-                  data: { id: "cloud-session" },
-                  error: null,
-                }),
-              }),
-            }),
-          }
-        : {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({ data: null, error: null }),
-              }),
-            }),
-            insert: insertResult,
-          }
-    );
-    await syncResult(
-      { from } as unknown as SupabaseClient,
-      "workspace",
-      result
-    );
     expect(resultCSV(result)).toContain("# quality relative");
     expect(reportHTML(result)).toContain("SM58は単一指向性");
-    expect(insertResult).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          rawArtifactId: null,
-          localCaptureId: capture.id,
-          sessionId: "cloud-session",
-          quality: expect.objectContaining({ level: "relative" }),
-        }),
-      })
-    );
-    expect(result.sessionId).toBe("local");
   });
 });

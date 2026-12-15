@@ -14,7 +14,6 @@ import AcousticTransport
     @Published var state:ReceiverState?
     @Published var status="AVRのIPアドレスを入力してください。音声出力の選択は不要です。"
     @Published var running=false
-    @Published var cloudRunning=false
     @Published var homeKitRunning=false
     @Published var setupCode=""
     @Published var qr:NSImage?
@@ -26,7 +25,6 @@ import AcousticTransport
     let receiverID:UUID
     private var controller:ReceiverController?
     private var poll:Task<Void,Never>?
-    private var cloudTask:Task<Void,Never>?
     private var homeKit:ReceiverHomeKit?
     private var api:ReceiverAPI?
     init() {
@@ -51,7 +49,7 @@ import AcousticTransport
             }}
         } catch {status=error.localizedDescription}
     }
-    func stop() {if let controller {Task{await controller.shutdown()}};api?.stop();api=nil;poll?.cancel();cloudTask?.cancel();homeKit?.stop();homeKit=nil;controller=nil;running=false;cloudRunning=false;homeKitRunning=false;setupCode="";qr=nil;status="AVRサービスを停止しました"}
+    func stop() {if let controller {Task{await controller.shutdown()}};api?.stop();api=nil;poll?.cancel();homeKit?.stop();homeKit=nil;controller=nil;running=false;homeKitRunning=false;setupCode="";qr=nil;status="AVRサービスを停止しました"}
     func command(_ kind:String,enabled:Bool?=nil,value:Double?=nil,name:String?=nil,levels:[String:Int]?=nil) {
         guard let controller,let state else{return}
         let operation=ReceiverOperation(expectedRevision:state.revision,kind:kind,zone:zone,enabled:enabled,value:value,name:name,levels:levels)
@@ -65,15 +63,7 @@ import AcousticTransport
         } catch {status=error.localizedDescription}}
     }
     func read() {guard let controller else{return};Task {do{let result=try await controller.read(diagnostic);raw=result.raw;status="\(diagnostic) を取得しました"}catch{status=error.localizedDescription}}}
-    func startCloud(url:String,key:String,deviceID:String) {
-        guard let controller,!deviceID.isEmpty else{status="Macのクラウドペアリングが必要です";return}
-        do {
-            let worker=ReceiverCloudWorker(cloud:try CloudClient(url:url,key:key),controller:controller,receiverID:receiverID.uuidString,deviceID:deviceID,name:state?.friendlyName ?? "AVR",host:host,directory:directory.appendingPathComponent("snapshots")){[weak self] text in Task{@MainActor in self?.status=text}}
-            cloudRunning=true;cloudTask=Task {await worker.run();cloudRunning=false}
-        } catch {status=error.localizedDescription}
-    }
     func copyLocalToken() {guard let api else{return};NSPasteboard.general.clearContents();NSPasteboard.general.setString(api.token,forType:.string);status="ローカル接続トークンをコピーしました"}
-    func stopCloud() {cloudTask?.cancel();cloudRunning=false}
     func toggleHomeKit() {
         if homeKitRunning {homeKit?.stop();homeKit=nil;homeKitRunning=false;updatePairing();return}
         guard let controller,let state else{return}
@@ -96,7 +86,6 @@ import AcousticTransport
 }
 struct ReceiverView:View {
     @ObservedObject var model:ReceiverModel
-    let cloudURL:String;let cloudKey:String;let deviceID:String
     @State private var resolvePresetConflict=false
     var body:some View {ScrollView {VStack(alignment:.leading,spacing:16) {
         Text("AVR Control").font(.largeTitle)
@@ -106,7 +95,7 @@ struct ReceiverView:View {
         if model.running {
             Button("ローカル接続トークンをコピー"){model.copyLocalToken()}
             Toggle("HomeKitにサウンドモードスイッチを追加",isOn:$model.homeKitModes).disabled(model.homeKitRunning)
-            HStack{Button(model.cloudRunning ? "クラウド操作を停止":"クラウド操作を開始"){model.cloudRunning ? model.stopCloud():model.startCloud(url:cloudURL,key:cloudKey,deviceID:deviceID)};Button(model.homeKitRunning ? "HomeKitを停止":"HomeKitを開始"){model.toggleHomeKit()}}
+            Button(model.homeKitRunning ? "HomeKitを停止":"HomeKitを開始"){model.toggleHomeKit()}
             if let qr=model.qr {HStack{Image(nsImage:qr).interpolation(.none).frame(width:180,height:180);VStack(alignment:.leading){Text("ホーム → アクセサリを追加");Text(model.setupCode).font(.title.monospaced());Text("同じLANから登録してください").font(.caption)}}}
         }
         if let state=model.state {
