@@ -614,10 +614,12 @@ export function AvrPanel({
           </section>
         </>
       )}
-      <section className="panel">
-        <h2>HomeKit</h2>
-        <p>Mac Companionの「HomeKitを開始」でQRコードを表示します。</p>
-      </section>
+      {!hasNative() && (
+        <section className="panel">
+          <h2>HomeKit</h2>
+          <p>Mac Companionの「HomeKitを開始」でQRコードを表示します。</p>
+        </section>
+      )}
     </div>
   );
 }

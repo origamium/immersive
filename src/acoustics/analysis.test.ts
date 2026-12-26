@@ -7,6 +7,7 @@ import {
   responseDistance,
   roomModes,
   smooth,
+  subBehindSeat,
 } from "./analysis";
 import { initialContext } from "./defaults";
 import type { AnalysisResult } from "./types";
@@ -107,5 +108,24 @@ describe("measurement methodology", () => {
     expect(warnings.some((w) => w.includes("位置"))).toBe(true);
     expect(warnings.some((w) => w.includes("アンプ"))).toBe(true);
     expect(warnings.some((w) => w.includes("未確認"))).toBe(true);
+  });
+  it("recognises a subwoofer behind the seat and reports the move in a comparison", () => {
+    const before = result(),
+      after = result();
+    const move = (position: [number, number, number]) => {
+      after.context.room.speakers = after.context.room.speakers.map((s) =>
+        s.id === "LFE" ? { ...s, position } : s
+      );
+      return subBehindSeat(after.context.room);
+    };
+    expect(subBehindSeat(before.context.room)).toBe(false);
+    expect(comparisonWarnings(before, after).join()).not.toContain("の位置");
+    expect(move([0, 0.3, -0.6])).toBe(false);
+    expect(move([0, 0.3, 2])).toBe(false);
+    expect(move([0.2, 0.3, 0.6])).toBe(true);
+    // The front speaker was measured, but bass management still plays through the subwoofer.
+    expect(comparisonWarnings(before, after)).toContain(
+      "サブウーファーの位置が異なります"
+    );
   });
 });

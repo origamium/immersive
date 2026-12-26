@@ -120,6 +120,17 @@ describe("Apple TV measurement", () => {
     expect(sent[0].asset).not.toHaveProperty("id");
   });
 
+  it("plays only after the microphone input has settled", async () => {
+    vi.mocked(analyzeLocalCapture).mockResolvedValue({} as never);
+    const running = runMeasurement(options());
+    await vi.advanceTimersByTimeAsync(6900);
+    expect(calls.start).toHaveBeenCalledOnce();
+    expect(sent).toHaveLength(0);
+    await vi.runAllTimersAsync();
+    await running;
+    expect(sent).toHaveLength(1);
+  });
+
   it("keeps a fully recorded capture re-analysable when analysis fails, and reports the failure", async () => {
     vi.mocked(analyzeLocalCapture).mockRejectedValue(new Error("解析に失敗"));
     const input = options();

@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "sampleRate": 48000,
+  "bitDepth": 24,
+  "amplitudeDBFS": -30,
+  "sweepSeconds": 10,
+  "durationSeconds": 15.16,
+  "firstMarkerSeconds": 1,
+  "sweepStartSeconds": 1.58,
+  "lastMarkerSeconds": 14.58,
+  "assets": [
+    {
+      "speakerId": "FL",
+      "mediaProfile": "stereo",
+      "referenceSpeaker": null,
+      "startHz": 20,
+      "endHz": 20000,
+      "filename": "ess-48k-fl-v1.m4a",
+      "sha256": "db9f13e5455f82590931b93b336d304ba4836aaae11083129b483f576ff06533",
+      "bytes": 1661921
+    },
+    {
+      "speakerId": "FR",
+      "mediaProfile": "stereo",
+      "referenceSpeaker": null,
+      "startHz": 20,
+      "endHz": 20000,
+      "filename": "ess-48k-fr-v1.m4a",
+      "sha256": "b3c3a65a09df23ef8a33a0a3afc6964d3fe9204f665e8dffa7459ce0bec1ffba",
+      "bytes": 1661921
+    },
+    {
+      "speakerId": "LFE",
+      "mediaProfile": "multiCh",
+      "referenceSpeaker": "FL",
+      "startHz": 15,
+      "endHz": 400,
+      "filename": "ess-48k-lfe-v1.m4a",
+      "sha256": "1a52b1ce62fa73237db0d31436dfb23d1c4d8dcfb0aa18bf9dbe9832e03318bb",
+      "bytes": 4522835
+    }
+  ]
+}

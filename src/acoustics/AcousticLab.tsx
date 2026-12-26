@@ -12,10 +12,13 @@ import {
   parseResponse,
   responseDistance,
   smooth,
+  subBehindSeat,
+  waterfallTop,
 } from "./analysis";
 import { ImpulseChart, ResponseChart, Waterfall } from "./Charts";
 import { captureWav, Recorder } from "./capture";
 import { DevicesPanel } from "./DevicesPanel";
+import standardSweep from "./default-stimuli.json";
 import { initialContext } from "./defaults";
 import {
   download,
@@ -58,6 +61,7 @@ import type {
   MeasurementContext,
 } from "./types";
 import "./acoustics.css";
+const WaterfallView = lazy(() => import("./WaterfallView"));
 const AvrPanel = lazy(() =>
   import("../avr/AvrPanel").then((m) => ({ default: m.AvrPanel }))
 );
@@ -91,6 +95,11 @@ const speakerMap: Record<string, [number, number]> = {
   TRL: [36, 75],
   TRR: [64, 75],
 };
+/** A subwoofer sweep stops far below 20 kHz; show only the band it covers. */
+const chartMaxHz = (...results: AnalysisResult[]) =>
+  results.every((r) => r.source === "sweep" && r.context.profile.endHz <= 500)
+    ? 500
+    : 20000;
 const message = (error: unknown) =>
   error instanceof Error
     ? error.message
@@ -218,6 +227,17 @@ export function AcousticLab() {
   const result = results.find((r) => r.id === selected),
     comparison = results.find((r) => r.id === compareId);
   const usableDevices = endpoints.filter((d) => d.paired);
+  const speakerStimuli = stimuli.filter(
+    (s) => s.context.speakerId === context.speakerId
+  );
+  // The sweep files shipped in the iPhone app cover the front pair and the subwoofer.
+  const standard = hasNative()
+    ? standardSweep.assets.find((a) => a.speakerId === context.speakerId)
+    : undefined;
+  // A file chosen for another speaker never carries over.
+  const speakerAsset = speakerStimuli.some((s) => s.id === assetId)
+    ? assetId
+    : "";
   const saveResult = async (r: AnalysisResult) => {
     await putLocal("results", r.id, r);
     setSelected(r.id);
@@ -255,6 +275,61 @@ export function AcousticLab() {
     };
     await saveResult(r);
   };
+  const selectAsset = (id: string) => {
+    if (!standard || id !== standard.sha256) {
+      // The TV plays a file only under the sweep settings it was registered with.
+      const encoded = stimuli.find((s) => s.id === id)?.context;
+      if (encoded) {
+        const { sampleRate, bitDepth, amplitudeDBFS } = encoded.profile;
+        const { sweepSeconds, startHz, endHz } = encoded.profile;
+        setContext({
+          ...context,
+          referenceSpeaker: encoded.referenceSpeaker,
+          profile: {
+            ...context.profile,
+            sampleRate,
+            bitDepth,
+            amplitudeDBFS,
+            sweepSeconds,
+            startHz,
+            endHz,
+          },
+        });
+      }
+      setAssetId(id);
+      return;
+    }
+    task(async () => {
+      const { sampleRate, bitDepth, amplitudeDBFS, sweepSeconds } =
+        standardSweep;
+      const { startHz, endHz, referenceSpeaker } = standard;
+      const next: MeasurementContext = {
+        ...context,
+        referenceSpeaker,
+        timingVerified: false,
+        profile: {
+          ...context.profile,
+          sampleRate,
+          bitDepth,
+          amplitudeDBFS,
+          sweepSeconds,
+          startHz,
+          endHz,
+        },
+      };
+      const record =
+        stimuli.find((s) => s.id === id) ??
+        (await native<StimulusRecord>("stimulus.addBundled", {
+          filename: standard.filename,
+          mediaProfile: standard.mediaProfile,
+          context: next,
+        }));
+      await refresh();
+      setContext(next);
+      setAssetId(record.id);
+      if (!record.channelMappingVerified) setValidationOnly(true);
+    });
+  };
   const start = () =>
     task(async () => {
       const controller = new AbortController();
@@ -265,7 +340,7 @@ export function AcousticLab() {
           endpoint: target,
           context,
           inputId,
-          assetId,
+          assetId: speakerAsset,
           validationOnly,
           signal: controller.signal,
           onState: setStatus,
@@ -407,31 +482,34 @@ export function AcousticLab() {
                   </div>
                   <div className="speaker-map">
                     <div className="screen-line">FRONT</div>
-                    {context.room.speakers.map((s) => (
-                      <button
-                        type="button"
-                        key={s.id}
-                        disabled={recording}
-                        className={`speaker ${s.id === context.speakerId ? "selected" : ""} ${s.inputChannel === null ? "height" : ""}`}
-                        style={{
-                          left: `${speakerMap[s.id]?.[0] ?? 50}%`,
-                          top: `${speakerMap[s.id]?.[1] ?? 50}%`,
-                        }}
-                        onClick={() =>
-                          setContext({ ...context, speakerId: s.id })
-                        }
-                        aria-pressed={s.id === context.speakerId}
-                      >
-                        {s.id}
-                        <small>
-                          {s.id.startsWith("T")
-                            ? "HEIGHT"
-                            : s.id === "LFE"
-                              ? "SUB"
-                              : "BED"}
-                        </small>
-                      </button>
-                    ))}
+                    {context.room.speakers.map((s) => {
+                      const [left, top] =
+                        s.id === "LFE" && subBehindSeat(context.room)
+                          ? [50, 73]
+                          : (speakerMap[s.id] ?? [50, 50]);
+                      return (
+                        <button
+                          type="button"
+                          key={s.id}
+                          disabled={recording}
+                          className={`speaker ${s.id === context.speakerId ? "selected" : ""} ${s.inputChannel === null ? "height" : ""}`}
+                          style={{ left: `${left}%`, top: `${top}%` }}
+                          onClick={() =>
+                            setContext({ ...context, speakerId: s.id })
+                          }
+                          aria-pressed={s.id === context.speakerId}
+                        >
+                          {s.id}
+                          <small>
+                            {s.id.startsWith("T")
+                              ? "HEIGHT"
+                              : s.id === "LFE"
+                                ? "SUB"
+                                : "BED"}
+                          </small>
+                        </button>
+                      );
+                    })}
                     <span
                       role="img"
                       className="listener-symbol"
@@ -537,22 +615,25 @@ export function AcousticLab() {
                         再生する素材
                         <select
                           disabled={recording}
-                          value={assetId}
-                          onChange={(e) => setAssetId(e.target.value)}
+                          value={speakerAsset}
+                          onChange={(e) => selectAsset(e.target.value)}
                         >
                           <option value="">素材を選択</option>
-                          {stimuli
-                            .filter(
-                              (s) => s.context.speakerId === context.speakerId
-                            )
-                            .map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.filename} ·{" "}
-                                {s.channelMappingVerified
-                                  ? "検証済み"
-                                  : "未検証"}
+                          {standard &&
+                            !stimuli.some((s) => s.id === standard.sha256) && (
+                              <option value={standard.sha256}>
+                                標準スイープ · 未検証
                               </option>
-                            ))}
+                            )}
+                          {speakerStimuli.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.id === standard?.sha256
+                                ? "標準スイープ"
+                                : s.filename}{" "}
+                              ·{" "}
+                              {s.channelMappingVerified ? "検証済み" : "未検証"}
+                            </option>
+                          ))}
                         </select>
                       </label>
                       <label className="checkbox-label">
@@ -716,6 +797,7 @@ export function AcousticLab() {
                       </label>
                     </div>
                     <ResponseChart
+                      maxHz={chartMaxHz(result)}
                       supportedBand={
                         isSM58(result.context) ? [50, 15000] : undefined
                       }
@@ -805,6 +887,9 @@ export function AcousticLab() {
                   {result.waterfall && (
                     <section className="panel">
                       <h2>低域の減衰</h2>
+                      <Suspense fallback={<p>読み込み中…</p>}>
+                        <WaterfallView slices={result.waterfall} />
+                      </Suspense>
                       <Waterfall slices={result.waterfall} />
                     </section>
                   )}
@@ -842,6 +927,7 @@ export function AcousticLab() {
                   <details className="panel">
                     <summary>位相と再現情報</summary>
                     <ResponseChart
+                      maxHz={chartMaxHz(result)}
                       curves={[{ name: "Phase", points: result.response }]}
                       phase
                     />
@@ -952,6 +1038,7 @@ export function AcousticLab() {
                 {result && comparison ? (
                   <>
                     <ResponseChart
+                      maxHz={chartMaxHz(result, comparison)}
                       curves={[
                         {
                           name: `Before · ${result.title}`,
@@ -979,6 +1066,24 @@ export function AcousticLab() {
                         <p>共通する周波数範囲が不足しています。</p>
                       );
                     })()}
+                    {result.waterfall && comparison.waterfall && (
+                      <Suspense fallback={<p>読み込み中…</p>}>
+                        <div className="two-col">
+                          {[
+                            { title: "変更前", slices: result.waterfall },
+                            { title: "変更後", slices: comparison.waterfall },
+                          ].map((w, _, both) => (
+                            <WaterfallView
+                              key={w.title}
+                              {...w}
+                              top={Math.max(
+                                ...both.map((b) => waterfallTop(b.slices))
+                              )}
+                            />
+                          ))}
+                        </div>
+                      </Suspense>
+                    )}
                     {comparisonWarnings(result, comparison).length > 0 && (
                       <div className="note">
                         条件に差があります。

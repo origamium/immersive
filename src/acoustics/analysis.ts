@@ -1,5 +1,5 @@
 import { isSM58 } from "./microphones";
-import type { AnalysisResult, ResponsePoint, RoomModel } from "./types";
+import type { AnalysisResult, Point3, ResponsePoint, RoomModel } from "./types";
 
 export function parseResponse(text: string): ResponsePoint[] {
   const points: ResponsePoint[] = [];
@@ -105,6 +105,20 @@ export function roomModes(room: RoomModel) {
       }
   return modes.sort((a, b) => a.hz - b.hz);
 }
+/** The loudest level in a waterfall. */
+export const waterfallTop = (
+  slices: NonNullable<AnalysisResult["waterfall"]>
+) => Math.max(-100, ...slices.flatMap((s) => s.response.map((p) => p.db)));
+export const listenerDistance = (room: RoomModel, position: Point3) =>
+  Math.hypot(...position.map((n, i) => n - room.listener[i]));
+/** A subwoofer behind the seat and within 1 m of it on the floor plan. */
+export function subBehindSeat(room: RoomModel) {
+  const sub = room.speakers.find((s) => s.id === "LFE");
+  if (!sub) return false;
+  const x = sub.position[0] - room.listener[0],
+    z = sub.position[2] - room.listener[2];
+  return z > 0 && Math.hypot(x, z) < 1;
+}
 export function comparisonWarnings(
   a: AnalysisResult,
   b: AnalysisResult
@@ -162,6 +176,15 @@ export function comparisonWarnings(
     warnings.push("校正ファイルが異なります");
   if (JSON.stringify(a.context.position) !== JSON.stringify(b.context.position))
     warnings.push("測定位置が異なります");
+  // Bass management sends other channels to the subwoofer, so its position always matters.
+  for (const id of new Set(["LFE", a.context.speakerId])) {
+    const at = (r: AnalysisResult) =>
+      r.context.room.speakers.find((s) => s.id === id)?.position.join();
+    if (at(a) !== at(b))
+      warnings.push(
+        `${id === "LFE" ? "サブウーファー" : id}の位置が異なります`
+      );
+  }
   if (
     JSON.stringify(a.context.processing) !==
     JSON.stringify(b.context.processing)

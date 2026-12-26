@@ -1,9 +1,10 @@
 import { lazy, Suspense } from "react";
-import { parseResponse, roomModes } from "./analysis";
+import { listenerDistance, parseResponse, roomModes } from "./analysis";
 import { profiles } from "./defaults";
 import { sha256 } from "./local";
 import { MicrophoneNotice } from "./MicrophoneNotice";
 import { isSM58 } from "./microphones";
+import { isIOSCaptureHost } from "./platform";
 import type { MeasurementContext, PlaybackProfile, Point3 } from "./types";
 
 const MeasurementRoom = lazy(() => import("./MeasurementRoom"));
@@ -92,27 +93,30 @@ export function RoomPanel({ context: c, change, task }: Props) {
               <option value="music">音楽 · PMA-A110</option>
             </select>
           </label>
-          <label>
-            出力経路
-            <select
-              value={c.profile.route}
-              onChange={(e) =>
-                profile({ route: e.target.value as PlaybackProfile["route"] })
-              }
-            >
-              <option value="mac-hdmi">
-                Mac HDMI → AVC-A110（最大8 PCM ch）
-              </option>
-              <option value="mac-usb">Mac USB → PMA-A110（2 ch）</option>
-              <option value="apple-tv">
-                Apple TV → AVC-A110（検証済みアセット）
-              </option>
-              <option value="external">外部再生 / 手動配線</option>
-              <option value="browser">
-                このMacのブラウザー（左右の個別測定）
-              </option>
-            </select>
-          </label>
+          {/* The iPhone app always plays through the Apple TV. */}
+          {!isIOSCaptureHost() && (
+            <label>
+              出力経路
+              <select
+                value={c.profile.route}
+                onChange={(e) =>
+                  profile({ route: e.target.value as PlaybackProfile["route"] })
+                }
+              >
+                <option value="mac-hdmi">
+                  Mac HDMI → AVC-A110（最大8 PCM ch）
+                </option>
+                <option value="mac-usb">Mac USB → PMA-A110（2 ch）</option>
+                <option value="apple-tv">
+                  Apple TV → AVC-A110（検証済みアセット）
+                </option>
+                <option value="external">外部再生 / 手動配線</option>
+                <option value="browser">
+                  このMacのブラウザー（左右の個別測定）
+                </option>
+              </select>
+            </label>
+          )}
           <div className="fields">
             <label>
               要求サンプルレート
@@ -373,6 +377,7 @@ export function RoomPanel({ context: c, change, task }: Props) {
                 <th>X [m]</th>
                 <th>Y [m]</th>
                 <th>Z [m]</th>
+                <th>席からの距離</th>
                 <th>PCM出力番号</th>
               </tr>
             </thead>
@@ -395,6 +400,7 @@ export function RoomPanel({ context: c, change, task }: Props) {
                       />
                     </td>
                   ))}
+                  <td>{listenerDistance(c.room, s.position).toFixed(2)} m</td>
                   <td>
                     <input
                       aria-label={`${s.id} PCM`}
@@ -415,6 +421,22 @@ export function RoomPanel({ context: c, change, task }: Props) {
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            onClick={() => {
+              const [x, , z] = c.room.listener;
+              const speakers = c.room.speakers.map((s) =>
+                s.id === "LFE"
+                  ? { ...s, position: [x, 0.3, z + 0.6] as Point3 }
+                  : s
+              );
+              change({ ...c, room: { ...c.room, speakers } });
+            }}
+          >
+            サブウーファーを席の後ろに置く
+          </button>
         </div>
       </section>
       <section className="panel">

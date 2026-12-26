@@ -5,7 +5,7 @@ import type {
   ResponsePoint,
 } from "./types";
 
-export const DSP_VERSION = "browser-dsp/1.0.0";
+export const DSP_VERSION = "browser-dsp/1.1.0";
 export interface SweepConfig {
   sampleRate: number;
   startHz: number;
@@ -292,14 +292,18 @@ export function decayFit(
   return rSquared >= 0.95 ? { seconds: (-60 * xx) / xy, rSquared } : null;
 }
 
-export function analyzeImpulse(ir: Samples, sampleRate: number) {
+export function analyzeImpulse(
+  ir: Samples,
+  sampleRate: number,
+  maxHz = sampleRate / 2
+) {
   let peak = 0;
   for (let i = 1; i < ir.length; i++)
     if (Math.abs(ir[i]) > Math.abs(ir[peak])) peak = i;
   const tail = ir.subarray(peak),
     decay: DecayMetric[] = [];
   for (const hz of [63, 125, 250, 500, 1000, 2000, 4000, 8000]) {
-    if (hz >= sampleRate * 0.4) continue;
+    if (hz >= sampleRate * 0.4 || hz * Math.SQRT2 > maxHz) continue;
     const band = bandpass(tail, sampleRate, hz),
       edt = decayFit(band, sampleRate, 0, -10);
     const t20 = decayFit(band, sampleRate, -5, -25),
@@ -318,20 +322,26 @@ export function analyzeImpulse(ir: Samples, sampleRate: number) {
     });
   }
   const waterfall: NonNullable<AnalysisResult["waterfall"]> = [];
+  // Sliding window as in REW's room waterfall: a 100 ms Hann rise up to the slice time,
+  // then 500 ms of Tukey (its last quarter falls). A sharp edge would hide weak modes.
+  const rise = Math.floor(sampleRate * 0.1),
+    hold = Math.floor(sampleRate * 0.5),
+    fall = Math.floor(hold / 4);
+  const window = Float64Array.from({ length: rise + hold }, (_, i) => {
+    const edge = Math.min(1, i / rise, (rise + hold - i) / fall);
+    return 0.5 * (1 - Math.cos(Math.PI * edge));
+  });
   for (let ms = 0; ms <= 500; ms += 25) {
     const start = peak + Math.floor((ms * sampleRate) / 1000);
     if (start >= ir.length) break;
-    const window = Float64Array.from(
-      ir.subarray(
-        start,
-        Math.min(ir.length, start + Math.floor(sampleRate * 0.5))
-      )
-    );
-    const ramp = Math.min(64, window.length);
-    if (ms > 0) for (let i = 0; i < ramp; i++) window[i] *= i / ramp;
     waterfall.push({
       seconds: ms / 1000,
-      response: frequencyResponse(window, sampleRate, 20, 1000),
+      response: frequencyResponse(
+        window.map((w, i) => w * (ir[start - rise + i] ?? 0)),
+        sampleRate,
+        20,
+        Math.min(1000, maxHz)
+      ),
     });
   }
   return { peak, decay, waterfall };
@@ -377,6 +387,29 @@ function markerPosition(correlation: Float64Array, start: number, end: number) {
     else high = b;
   }
   return { peak, refined: (low + high) / 2 };
+}
+
+/** 1 inside the swept band, 0 outside: dividing by a sweep with no energy there only amplifies noise. */
+function sweptBand(hz: number, { startHz, endHz }: SweepConfig) {
+  const edge = (from: number, to: number) => {
+    const t = Math.min(1, Math.max(0, (hz - from) / (to - from)));
+    return 0.5 * (1 - Math.cos(Math.PI * t));
+  };
+  return edge(startHz * 0.7, startHz * 1.05) * edge(endHz * 1.02, endHz * 0.95);
+}
+
+/** Mean square within the swept band. */
+function bandPower(samples: Samples, config: SweepConfig) {
+  const x = fft(samples),
+    n = x.real.length;
+  let sum = 0;
+  for (
+    let i = Math.ceil((config.startHz * n) / config.sampleRate);
+    i <= (config.endHz * n) / config.sampleRate;
+    i++
+  )
+    sum += x.real[i] ** 2 + x.imaginary[i] ** 2;
+  return (2 * sum) / (n * samples.length);
 }
 
 export function recoverImpulse(
@@ -446,29 +479,28 @@ export function recoverImpulse(
     maxPower = Math.max(maxPower, x.real[i] ** 2 + x.imaginary[i] ** 2);
   for (let i = 0; i < n; i++) {
     const power = x.real[i] ** 2 + x.imaginary[i] ** 2,
-      denominator = power + maxPower * 1e-10;
-    const re =
-      (y.real[i] * x.real[i] + y.imaginary[i] * x.imaginary[i]) / denominator;
+      gain =
+        sweptBand((Math.min(i, n - i) * fs) / n, config) /
+        (power + maxPower * 1e-10);
+    const re = (y.real[i] * x.real[i] + y.imaginary[i] * x.imaginary[i]) * gain;
     y.imaginary[i] =
-      (y.imaginary[i] * x.real[i] - y.real[i] * x.imaginary[i]) / denominator;
+      (y.imaginary[i] * x.real[i] - y.real[i] * x.imaginary[i]) * gain;
     y.real[i] = re;
   }
   transform(y.real, y.imaginary, true);
   const ir = y.real.slice(0, Math.floor(fs * 2.5) + preRoll);
-  const noiseCount = Math.min(
-    Math.floor(fs * 0.5),
-    Math.max(1, Math.floor(firstStart) - Math.floor(fs * 0.1))
+  // Just before the first marker: the OS may still be processing the input when recording starts.
+  const noiseEnd = Math.max(1, Math.floor(firstStart - fs * 0.1));
+  const noise = recording.subarray(
+    Math.max(0, noiseEnd - Math.floor(fs * 0.5)),
+    noiseEnd
   );
-  let noise = 0,
-    signal = 0;
-  for (let i = 0; i < noiseCount; i++) noise += recording[i] ** 2;
-  for (let i = preRoll; i < preRoll + s.sweep.length; i++)
-    signal += aligned[i] ** 2;
+  const signal = aligned.subarray(preRoll, preRoll + s.sweep.length);
   const snrDB =
     10 *
     Math.log10(
-      Math.max(signal / s.sweep.length, 1e-30) /
-        Math.max(noise / noiseCount, 1e-30)
+      Math.max(bandPower(signal, config), 1e-30) /
+        Math.max(bandPower(noise, config), 1e-30)
     );
   return { ir, preRoll, driftPPM, snrDB, clippedSamples };
 }
@@ -501,7 +533,11 @@ export function analyzeSweep(
     config: SweepConfig = { ...context.profile, sampleRate };
   const dsp = recoverImpulse(samples, config, onProgress);
   onProgress?.("周波数応答・帯域減衰・ウォーターフォールを計算中…");
-  const { decay, waterfall } = analyzeImpulse(dsp.ir, sampleRate);
+  const { decay, waterfall } = analyzeImpulse(
+    dsp.ir,
+    sampleRate,
+    config.endHz * 0.95
+  );
   const response = frequencyResponse(
     dsp.ir,
     sampleRate,
@@ -531,7 +567,9 @@ export function analyzeSweep(
     );
   reasons.push(
     "ブラウザーの設定値だけでは機器内の音声処理の停止を保証できません。",
-    "同じスピーカーの音響マーカーを時間原点とします。絶対遅延・チャンネル間位相の比較には使用しません。",
+    context.referenceSpeaker && context.referenceSpeaker !== context.speakerId
+      ? `${context.referenceSpeaker}の音響マーカーを時間原点とします。低域だけの応答は立ち上がりが不確かなため、到達差は求めません。`
+      : "同じスピーカーの音響マーカーを時間原点とします。絶対遅延・チャンネル間位相の比較には使用しません。",
     "周波数応答は伝達ゲインです。絶対SPLではありません。"
   );
   if (dsp.clippedSamples) reasons.push("クリッピングあり");

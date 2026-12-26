@@ -124,6 +124,10 @@ export async function runMeasurement(options: {
         analysisOwner: "browser",
       });
       await putLocal("captures", capture.id, capture);
+      // WebKit can run voice processing for the first seconds of a capture even when it is
+      // turned off (reported on macOS: https://github.com/musetric/musetric/issues/1872).
+      onState(`${pass} · マイクの安定を待っています`);
+      await pause(7000, signal);
       onState(`${pass} · 再生端末を準備`);
       const ready = await linkRequest<{ ready?: boolean }>(
         endpoint,

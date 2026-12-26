@@ -12,7 +12,7 @@ export async function acquireAvr(
   const observation = await client.observation(binding.receiverId);
   if (!avrFresh(observation) || !observation)
     throw new Error(
-      "AVR状態が古いため測定できません。Macの接続を確認してください"
+      "AVR状態が古いため測定できません。AVRとの接続を確認してください"
     );
   if (observation.state.simulated)
     throw new Error("シミュレーターは実機測定の条件にできません");

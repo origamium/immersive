@@ -23,7 +23,7 @@
 
 ## 測定の流れ（Apple TV）
 
-1. iPhoneアプリで素材を登録する（ファイルを選び、SHA-256で識別）。検証モードで再生し、対象スピーカーの分離と前後の時刻基準を確認して、検証記録を保存する。
+1. iPhoneアプリで素材を選ぶ。前左右は同梱の標準スイープ（`public/stimuli`、条件は`src/acoustics/default-stimuli.json`、生成は`scripts/generate-default-stimuli.py`）を使え、ほかはファイルを登録する。どちらもSHA-256で識別する。検証モードで再生し、対象スピーカーの分離と前後の時刻基準を確認して、検証記録を保存する。
 2. 測定では、AVRの測定ロックを取り（AVRに接続している場合）、録音を始めてから`prepare`（素材と測定条件をTVが照合）→`start`。リースを1秒ごとに更新する。
 3. 収録後にTVを止め、iPhoneの中で解析する。結果と原音はIndexedDB（このアプリのWebView内）に保存する。
 
@@ -34,7 +34,7 @@ Web PCMは32,768サンプルのFloat32チャンクとしてIndexedDBへ順序付
 - iPhoneアプリの中のWeb画面のデータは、そのアプリのWebView領域（オリジン`lab://app`）に保存される。Safariや別のブラウザーとは共有しない。
 - IndexedDB v2は既存ストアを維持して`observations`を追加。バックアップdata v2へ環境音を含め、復元はv1/v2を受け入れる。ハッシュmanifestはv1を維持する。
 - ローカルESSの`AnalysisResult`はschemaVersion 1/source sweepのまま、`localCaptureId`で原音を参照する。以前のバージョンでサーバーへ同期した原音（状態`uploaded`）も、端末内のPCMから再解析できる。
-- WebのZIPは「この端末にある」結果・原音・ログ。復元前に全ハッシュを確認する。既存IDを上書きしない。端末を失うとデータも失うので、ZIPを定期的に書き出す。
+- WebのZIPは「この端末にある」結果・原音・ログ。復元前に全ハッシュを確認する。既存IDを上書きしない。端末を失うとデータも失うので、ZIPを定期的に書き出す。iPhoneアプリでは、画面が作った`blob:`のファイルだけをダウンロードとして受け取り、共有シートに渡す。
 - iPhoneアプリが保管するもの: 音響素材（`Application Support/Stimuli`）、Display Labの結果（`Application Support/DisplayLab`、バックアップ対象外）、ペアリングの鍵（Keychain、この端末のみ）、AVRの接続先と証明書の指紋（UserDefaults）。
 
 ## 権限

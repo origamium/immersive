@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { waterfallTop } from "./analysis";
 import type { AnalysisResult, ResponsePoint } from "./types";
 
 const colors = ["#0a84ff", "#ff9f0a", "#bf5af2", "#ff375f"];
@@ -49,7 +50,7 @@ export function ResponseChart({
           {title ??
             (phase
               ? "位相 [度]、時間基準の検証が必要"
-              : "周波数応答 [dB]、20 Hz〜20 kHz")}
+              : `周波数応答 [dB]、${minHz} Hz〜${maxHz >= 1000 ? `${maxHz / 1000} k` : `${maxHz} `}Hz`)}
         </title>
         {supportedBand && (
           <>
@@ -201,10 +202,7 @@ export function Waterfall({
 }: {
   slices: NonNullable<AnalysisResult["waterfall"]>;
 }) {
-  const max = Math.max(
-    ...slices.flatMap((s) => s.response.map((p) => p.db)),
-    -100
-  );
+  const max = waterfallTop(slices);
   return (
     <figure className="chart">
       <svg
@@ -236,7 +234,7 @@ export function Waterfall({
         ))}
       </svg>
       <figcaption>
-        各時刻から0.5秒の窓。低域の周波数分解能は約2
+        窓は立ち上がり0.1秒と、そこから0.5秒。低域の周波数分解能は約2
         Hz。小部屋では帯域ごとの減衰を比較します。
       </figcaption>
     </figure>

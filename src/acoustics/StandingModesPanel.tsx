@@ -147,8 +147,8 @@ export function StandingModesPanel({
             </text>
           </svg>
           <figcaption>
-            最初の窓を0 dBとした減衰。窓0.5秒、分解能約2
-            Hz。RT60ではありません。
+            最初の窓を0 dBとした減衰。分解能約2 Hz。最初の100
+            msは窓の立ち上がりを含みます。RT60ではありません。
           </figcaption>
         </figure>
       ) : (
