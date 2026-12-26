@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { parseResponse, roomModes } from "./analysis";
+import { listenerDistance, parseResponse, roomModes } from "./analysis";
 import { profiles } from "./defaults";
 import { sha256 } from "./local";
 import { MicrophoneNotice } from "./MicrophoneNotice";
@@ -377,6 +377,7 @@ export function RoomPanel({ context: c, change, task }: Props) {
                 <th>X [m]</th>
                 <th>Y [m]</th>
                 <th>Z [m]</th>
+                <th>席からの距離</th>
                 <th>PCM出力番号</th>
               </tr>
             </thead>
@@ -399,6 +400,7 @@ export function RoomPanel({ context: c, change, task }: Props) {
                       />
                     </td>
                   ))}
+                  <td>{listenerDistance(c.room, s.position).toFixed(2)} m</td>
                   <td>
                     <input
                       aria-label={`${s.id} PCM`}
@@ -419,6 +421,22 @@ export function RoomPanel({ context: c, change, task }: Props) {
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            onClick={() => {
+              const [x, , z] = c.room.listener;
+              const speakers = c.room.speakers.map((s) =>
+                s.id === "LFE"
+                  ? { ...s, position: [x, 0.3, z + 0.6] as Point3 }
+                  : s
+              );
+              change({ ...c, room: { ...c.room, speakers } });
+            }}
+          >
+            サブウーファーを席の後ろに置く
+          </button>
         </div>
       </section>
       <section className="panel">

@@ -12,6 +12,7 @@ import {
   parseResponse,
   responseDistance,
   smooth,
+  subBehindSeat,
 } from "./analysis";
 import { ImpulseChart, ResponseChart, Waterfall } from "./Charts";
 import { captureWav, Recorder } from "./capture";
@@ -474,31 +475,34 @@ export function AcousticLab() {
                   </div>
                   <div className="speaker-map">
                     <div className="screen-line">FRONT</div>
-                    {context.room.speakers.map((s) => (
-                      <button
-                        type="button"
-                        key={s.id}
-                        disabled={recording}
-                        className={`speaker ${s.id === context.speakerId ? "selected" : ""} ${s.inputChannel === null ? "height" : ""}`}
-                        style={{
-                          left: `${speakerMap[s.id]?.[0] ?? 50}%`,
-                          top: `${speakerMap[s.id]?.[1] ?? 50}%`,
-                        }}
-                        onClick={() =>
-                          setContext({ ...context, speakerId: s.id })
-                        }
-                        aria-pressed={s.id === context.speakerId}
-                      >
-                        {s.id}
-                        <small>
-                          {s.id.startsWith("T")
-                            ? "HEIGHT"
-                            : s.id === "LFE"
-                              ? "SUB"
-                              : "BED"}
-                        </small>
-                      </button>
-                    ))}
+                    {context.room.speakers.map((s) => {
+                      const [left, top] =
+                        s.id === "LFE" && subBehindSeat(context.room)
+                          ? [50, 73]
+                          : (speakerMap[s.id] ?? [50, 50]);
+                      return (
+                        <button
+                          type="button"
+                          key={s.id}
+                          disabled={recording}
+                          className={`speaker ${s.id === context.speakerId ? "selected" : ""} ${s.inputChannel === null ? "height" : ""}`}
+                          style={{ left: `${left}%`, top: `${top}%` }}
+                          onClick={() =>
+                            setContext({ ...context, speakerId: s.id })
+                          }
+                          aria-pressed={s.id === context.speakerId}
+                        >
+                          {s.id}
+                          <small>
+                            {s.id.startsWith("T")
+                              ? "HEIGHT"
+                              : s.id === "LFE"
+                                ? "SUB"
+                                : "BED"}
+                          </small>
+                        </button>
+                      );
+                    })}
                     <span
                       role="img"
                       className="listener-symbol"
