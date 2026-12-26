@@ -6,7 +6,7 @@ import standardSweep from "../../src/acoustics/default-stimuli.json" with {
 // The iPhone app bridge is simulated; nothing is played.
 test("the bundled sweeps cover the front pair and subwoofer and set matching conditions", async ({
   page,
-}) => {
+}, testInfo) => {
   const stimuli: Record<string, unknown>[] = [];
   await page.exposeFunction(
     "__acousticLabBridge",
@@ -77,6 +77,22 @@ test("the bundled sweeps cover the front pair and subwoofer and set matching con
       profile: { startHz: 15, endHz: 400 },
     },
   });
+  // Nearfield placement: one step moves it behind the seat, in the room and on the map.
+  const sub = page.getByRole("button", { name: /^LFE/ });
+  const seat = page.getByRole("img", { name: "リスナー" });
+  const top = async (l: typeof sub) => (await l.boundingBox())?.y ?? 0;
+  expect(await top(sub)).toBeLessThan(await top(seat));
+  await page.getByRole("button", { name: /部屋・機材$/ }).click();
+  await page
+    .getByRole("button", { name: "サブウーファーを席の後ろに置く" })
+    .click();
+  await expect(page.getByLabel("LFE Z")).toHaveValue("0.6");
+  await expect(page.getByRole("row", { name: /^LFE/ })).toContainText("1.08 m");
+  await page.getByRole("button", { name: /測定$/ }).first().click();
+  expect(await top(sub)).toBeGreaterThan(await top(seat));
+  await page
+    .locator(".speaker-panel")
+    .screenshot({ path: testInfo.outputPath("map.png") });
   await page.getByRole("button", { name: /^TFL/ }).click();
   await expect(material.locator("option")).toHaveCount(1);
 });
