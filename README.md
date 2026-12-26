@@ -1,6 +1,6 @@
 # Immersive Acoustic Lab
 
-部屋の音響測定・原音保存・解析・前後比較を行うWebアプリと、iOS / tvOS / Macのネイティブアプリです。外部のサーバーは使わず、結果と原音は端末の中に保存します。
+部屋の音響測定・原音保存・解析・前後比較を行うiPhoneアプリと、測定音を再生するApple TVアプリです。測定は同じLANのこの2台だけで完結します。外部のサーバーもWebの配信先も使わず、結果と原音はiPhoneの中に保存します。Macアプリとブラウザーでの表示は任意です。
 
 ## Web
 
@@ -13,7 +13,7 @@ pnpm dev
 
 ### iOSアプリ
 
-`native/iOS/AcousticIOS.xcodeproj`は測定Web画面を同梱したiPhone/iPadアプリです。`pnpm build`の出力（`dist`）をアプリに入れ、`lab://app/`から読むので、インターネットへの接続は要りません。Xcodeでビルドする前に`pnpm build`を実行してください（`pnpm native:ios`は両方を行う）。結果と原音はこのアプリの中に保存します。「機器」タブでApple TV（TVの画面のQRを読み取ってペアリング）とAVRにつなぎます。「ディスプレイ」タブは映像出力の測定（[Display Lab](docs/display-lab/design.md)）です。マイク許可は収録時だけ求め、Web画面からのカメラ要求と同梱以外のページは拒否します。録音のPCM処理・保存・解析はWeb側が担当し、iOS側はWebKitのマイク許可を管理します。iOSの内蔵マイクも無処理を保証できないため、Control CenterにMic Modeが出る場合はWide Spectrumを選びます。USBマイク・UR12は接続機器の実認識、入力ゲイン、処理状態を実機で確認してから計測に使ってください。
+`native/iOS/AcousticIOS.xcodeproj`は測定Web画面を同梱したiPhone/iPadアプリです。`pnpm build`の出力（`dist`）をアプリに入れ、`lab://app/`から読むので、インターネットへの接続は要りません。Xcodeでビルドする前に`pnpm build`を実行してください（`pnpm native:ios`は両方を行う）。結果と原音はこのアプリの中に保存し、WAV・CSV・ZIPの書き出しは共有シートから「“ファイル”に保存」などへ渡します。「機器」タブでApple TV（TVの画面のQRを読み取ってペアリング）とAVRにつなぎます。「ディスプレイ」タブは映像出力の測定（[Display Lab](docs/display-lab/design.md)）です。マイク許可は収録時だけ求め、Web画面からのカメラ要求と同梱以外のページは拒否します。録音のPCM処理・保存・解析はWeb側が担当し、iOS側はWebKitのマイク許可を管理します。iOSの内蔵マイクも無処理を保証できないため、Control CenterにMic Modeが出る場合はWide Spectrumを選びます。USBマイク・UR12は接続機器の実認識、入力ゲイン、処理状態を実機で確認してから計測に使ってください。
 
 iPhoneのSafariなどで直接開く場合はHTTPSが必要です（その場合のデータはそのブラウザーに残り、アプリとは共有しません）。校正のないマイクは相対評価を基本とします。
 
@@ -49,7 +49,7 @@ CLIは`native/.build/release/acoustic-lab`。`devices`で能力確認、`generat
 
 Webの責務分担は[アプリ整理計画](docs/app-responsibilities.md)を参照。iOS Simulator向けビルドは`pnpm native:ios`です。
 
-Web画面の「接続」でテスト素材をiPhoneに登録し（測定時にApple TVへ送ります）、まず検証モードで再生。対象スピーカーの分離と前後の時刻基準を確認した記録を保存してから通常測定に使用します。Atmosの表示だけで7.1.6の個別出力を有効化しません。
+前左右（FL / FR）は、測定画面の「再生する素材」で同梱の標準スイープ（48 kHz / 24 bit ALAC、20 Hz〜20 kHz、10秒、−30 dBFS）を選べます。選ぶと測定条件が素材に合い、検証モードになります。ほかのスピーカーの素材は「接続」で登録します。素材は測定時にiPhoneからApple TVへ送ります。まず検証モードで再生。対象スピーカーの分離と前後の時刻基準を確認した記録を保存してから通常測定に使用します。Atmosの表示だけで7.1.6の個別出力を有効化しません。
 
 ## 検証と方式
 
