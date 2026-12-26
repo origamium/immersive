@@ -118,6 +118,46 @@ describe("browser acoustic DSP", () => {
       expect(Math.abs(point.db - 20 * Math.log10(0.4))).toBeLessThan(0.1);
   });
 
+  it("measures a subwoofer from another speaker's markers without amplifying out-of-band noise", () => {
+    const sub = { ...config, sampleRate: 48000, startHz: 15, endHz: 400 };
+    const parts = stimulusParts(sub),
+      signal = generateStimulus(sub).map(
+        // Markers at half the level: they come from a different speaker.
+        (x, i) =>
+          i >= parts.sweepStart && i < parts.sweepStart + parts.sweep.length
+            ? x
+            : x * 0.5
+      );
+    let seed = 7;
+    const samples = capture(signal).map((x) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+      return x + (seed / 2147483648) * 3e-4;
+    });
+    const result = recoverImpulse(samples, sub);
+    for (const point of frequencyResponse(result.ir, 48000, 16, 380))
+      expect(Math.abs(point.db - 20 * Math.log10(0.4))).toBeLessThan(0.2);
+    const level = (from: number, to: number) =>
+      result.ir
+        .subarray(from, to)
+        .reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+    expect(
+      level(result.preRoll + 48000, result.ir.length) /
+        level(0, result.ir.length)
+    ).toBeLessThan(0.001);
+    // White noise mostly outside 15–400 Hz must not count against the measurement.
+    expect(result.snrDB).toBeGreaterThan(45);
+
+    const context = initialContext();
+    context.speakerId = "LFE";
+    context.referenceSpeaker = "FL";
+    Object.assign(context.profile, sub);
+    const analysis = analyzeSweep(samples, 48000, context);
+    expect(analysis.quality.reasons.join()).toContain("FLの音響マーカー");
+    expect(analysis.delaySeconds).toBeNull();
+    expect(analysis.decay?.map((d) => d.hz)).toEqual([63, 125, 250]);
+    expect(analysis.waterfall?.[0].response.at(-1)?.hz).toBeLessThan(400);
+  });
+
   it("corrects independent clocks in both directions", () => {
     const signal = generateStimulus(config);
     for (const ppm of [-100, 100]) {
