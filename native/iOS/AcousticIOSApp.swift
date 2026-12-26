@@ -50,7 +50,9 @@ struct MeasurementWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+        private var exports: [ObjectIdentifier: URL] = [:]
+
         func webView(
             _ webView: WKWebView,
             requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -86,12 +88,63 @@ struct MeasurementWebView: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
-            if target.scheme == MeasurementWebView.origin.scheme, target.host == MeasurementWebView.origin.host {
+            if navigationAction.shouldPerformDownload, target.scheme == "blob" {
+                decisionHandler(.download)
+            } else if target.scheme == MeasurementWebView.origin.scheme, target.host == MeasurementWebView.origin.host {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
             }
         }
+
+        // MARK: Exports (WAV / CSV / JSON / ZIP made by the page) go to the share sheet.
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
+        func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                      completionHandler: @escaping (URL?) -> Void) {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let file = folder.appendingPathComponent(suggestedFilename)
+                exports[ObjectIdentifier(download)] = file
+                completionHandler(file)
+            } catch {
+                show(UIAlertController(error: error), from: download.webView)
+                completionHandler(nil)
+            }
+        }
+
+        func downloadDidFinish(_ download: WKDownload) {
+            guard let file = exports.removeValue(forKey: ObjectIdentifier(download)) else { return }
+            let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            show(share, from: download.webView)
+        }
+
+        func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+            if let file = exports.removeValue(forKey: ObjectIdentifier(download)) {
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            }
+            show(UIAlertController(error: error), from: download.webView)
+        }
+
+        private func show(_ controller: UIViewController, from view: UIView?) {
+            guard let view, var presenter = view.window?.rootViewController else { return }
+            while let next = presenter.presentedViewController { presenter = next }
+            controller.popoverPresentationController?.sourceView = view
+            controller.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            presenter.present(controller, animated: true)
+        }
+    }
+}
+
+private extension UIAlertController {
+    convenience init(error: Error) {
+        self.init(title: "書き出せませんでした", message: error.localizedDescription, preferredStyle: .alert)
+        addAction(UIAlertAction(title: "OK", style: .default))
     }
 }
 
