@@ -40,11 +40,11 @@ import WebKit
             let url = try await pick(from: webView)
             return try JSON.object(try store.add(url, mediaProfile: profile, context: JSONValue(any: body["context"])))
         case "stimulus.addBundled":
-            guard let filename = body["filename"] as? String, !filename.contains("/"),
+            guard let filename = body["filename"] as? String, !filename.contains("/"), let profile = body["mediaProfile"] as? String,
                   let url = Bundle.main.url(forResource: filename, withExtension: nil, subdirectory: "dist/stimuli") else {
                 throw TransportError.message("標準の素材がアプリにありません")
             }
-            return try JSON.object(try store.add(url, mediaProfile: "stereo", context: JSONValue(any: body["context"])))
+            return try JSON.object(try store.add(url, mediaProfile: profile, context: JSONValue(any: body["context"])))
         case "stimulus.validate":
             guard let id = body["id"] as? String else { throw TransportError.message("素材を指定してください") }
             return try JSON.object(try store.validate(id, evidence: body["evidence"] as? [String: Any] ?? [:]))

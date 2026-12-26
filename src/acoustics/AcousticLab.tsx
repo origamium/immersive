@@ -222,7 +222,7 @@ export function AcousticLab() {
   const speakerStimuli = stimuli.filter(
     (s) => s.context.speakerId === context.speakerId
   );
-  // The sweep files shipped in the iPhone app cover the front pair only.
+  // The sweep files shipped in the iPhone app cover the front pair and the subwoofer.
   const standard = hasNative()
     ? standardSweep.assets.find((a) => a.speakerId === context.speakerId)
     : undefined;
@@ -269,16 +269,35 @@ export function AcousticLab() {
   };
   const selectAsset = (id: string) => {
     if (!standard || id !== standard.sha256) {
+      // The TV plays a file only under the sweep settings it was registered with.
+      const encoded = stimuli.find((s) => s.id === id)?.context;
+      if (encoded) {
+        const { sampleRate, bitDepth, amplitudeDBFS } = encoded.profile;
+        const { sweepSeconds, startHz, endHz } = encoded.profile;
+        setContext({
+          ...context,
+          referenceSpeaker: encoded.referenceSpeaker,
+          profile: {
+            ...context.profile,
+            sampleRate,
+            bitDepth,
+            amplitudeDBFS,
+            sweepSeconds,
+            startHz,
+            endHz,
+          },
+        });
+      }
       setAssetId(id);
       return;
     }
     task(async () => {
       const { sampleRate, bitDepth, amplitudeDBFS, sweepSeconds } =
         standardSweep;
-      const { startHz, endHz } = standardSweep;
+      const { startHz, endHz, referenceSpeaker } = standard;
       const next: MeasurementContext = {
         ...context,
-        referenceSpeaker: null,
+        referenceSpeaker,
         timingVerified: false,
         profile: {
           ...context.profile,
@@ -294,6 +313,7 @@ export function AcousticLab() {
         stimuli.find((s) => s.id === id) ??
         (await native<StimulusRecord>("stimulus.addBundled", {
           filename: standard.filename,
+          mediaProfile: standard.mediaProfile,
           context: next,
         }));
       await refresh();

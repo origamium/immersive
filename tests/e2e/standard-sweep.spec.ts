@@ -4,7 +4,7 @@ import standardSweep from "../../src/acoustics/default-stimuli.json" with {
 };
 
 // The iPhone app bridge is simulated; nothing is played.
-test("the bundled sweep is offered for the front pair and sets matching conditions", async ({
+test("the bundled sweeps cover the front pair and subwoofer and set matching conditions", async ({
   page,
 }) => {
   const stimuli: Record<string, unknown>[] = [];
@@ -19,7 +19,7 @@ test("the bundled sweep is offered for the front pair and sets matching conditio
       stimuli.push({
         id: asset?.sha256,
         filename: body.filename,
-        mediaProfile: "stereo",
+        mediaProfile: body.mediaProfile,
         context: body.context,
         channelMappingVerified: false,
       });
@@ -56,8 +56,8 @@ test("the bundled sweep is offered for the front pair and sets matching conditio
       route: "apple-tv",
       sampleRate: standardSweep.sampleRate,
       sweepSeconds: standardSweep.sweepSeconds,
-      startHz: standardSweep.startHz,
-      endHz: standardSweep.endHz,
+      startHz: 20,
+      endHz: 20000,
       amplitudeDBFS: standardSweep.amplitudeDBFS,
     },
   });
@@ -65,6 +65,18 @@ test("the bundled sweep is offered for the front pair and sets matching conditio
   await page.getByRole("button", { name: /^FR/ }).click();
   await expect(material).toHaveValue("");
   await expect(material.locator("option")).toHaveCount(2);
+  // The subwoofer's sweep is band-limited and takes its time markers from FL.
+  await page.getByRole("button", { name: /^LFE/ }).click();
+  await material.selectOption({ label: "標準スイープ · 未検証" });
+  await expect(material).toHaveValue(standardSweep.assets[2].sha256);
+  expect(stimuli[1]).toMatchObject({
+    mediaProfile: "multiCh",
+    context: {
+      speakerId: "LFE",
+      referenceSpeaker: "FL",
+      profile: { startHz: 15, endHz: 400 },
+    },
+  });
   await page.getByRole("button", { name: /^TFL/ }).click();
   await expect(material.locator("option")).toHaveCount(1);
 });
