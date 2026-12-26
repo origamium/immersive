@@ -16,6 +16,7 @@ import {
 import { ImpulseChart, ResponseChart, Waterfall } from "./Charts";
 import { captureWav, Recorder } from "./capture";
 import { DevicesPanel } from "./DevicesPanel";
+import standardSweep from "./default-stimuli.json";
 import { initialContext } from "./defaults";
 import {
   download,
@@ -218,6 +219,17 @@ export function AcousticLab() {
   const result = results.find((r) => r.id === selected),
     comparison = results.find((r) => r.id === compareId);
   const usableDevices = endpoints.filter((d) => d.paired);
+  const speakerStimuli = stimuli.filter(
+    (s) => s.context.speakerId === context.speakerId
+  );
+  // The sweep files shipped in the iPhone app cover the front pair only.
+  const standard = hasNative()
+    ? standardSweep.assets.find((a) => a.speakerId === context.speakerId)
+    : undefined;
+  // A file chosen for another speaker never carries over.
+  const speakerAsset = speakerStimuli.some((s) => s.id === assetId)
+    ? assetId
+    : "";
   const saveResult = async (r: AnalysisResult) => {
     await putLocal("results", r.id, r);
     setSelected(r.id);
@@ -255,6 +267,41 @@ export function AcousticLab() {
     };
     await saveResult(r);
   };
+  const selectAsset = (id: string) => {
+    if (!standard || id !== standard.sha256) {
+      setAssetId(id);
+      return;
+    }
+    task(async () => {
+      const { sampleRate, bitDepth, amplitudeDBFS, sweepSeconds } =
+        standardSweep;
+      const { startHz, endHz } = standardSweep;
+      const next: MeasurementContext = {
+        ...context,
+        referenceSpeaker: null,
+        timingVerified: false,
+        profile: {
+          ...context.profile,
+          sampleRate,
+          bitDepth,
+          amplitudeDBFS,
+          sweepSeconds,
+          startHz,
+          endHz,
+        },
+      };
+      const record =
+        stimuli.find((s) => s.id === id) ??
+        (await native<StimulusRecord>("stimulus.addBundled", {
+          filename: standard.filename,
+          context: next,
+        }));
+      await refresh();
+      setContext(next);
+      setAssetId(record.id);
+      if (!record.channelMappingVerified) setValidationOnly(true);
+    });
+  };
   const start = () =>
     task(async () => {
       const controller = new AbortController();
@@ -265,7 +312,7 @@ export function AcousticLab() {
           endpoint: target,
           context,
           inputId,
-          assetId,
+          assetId: speakerAsset,
           validationOnly,
           signal: controller.signal,
           onState: setStatus,
@@ -537,22 +584,25 @@ export function AcousticLab() {
                         再生する素材
                         <select
                           disabled={recording}
-                          value={assetId}
-                          onChange={(e) => setAssetId(e.target.value)}
+                          value={speakerAsset}
+                          onChange={(e) => selectAsset(e.target.value)}
                         >
                           <option value="">素材を選択</option>
-                          {stimuli
-                            .filter(
-                              (s) => s.context.speakerId === context.speakerId
-                            )
-                            .map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.filename} ·{" "}
-                                {s.channelMappingVerified
-                                  ? "検証済み"
-                                  : "未検証"}
+                          {standard &&
+                            !stimuli.some((s) => s.id === standard.sha256) && (
+                              <option value={standard.sha256}>
+                                標準スイープ · 未検証
                               </option>
-                            ))}
+                            )}
+                          {speakerStimuli.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.id === standard?.sha256
+                                ? "標準スイープ"
+                                : s.filename}{" "}
+                              ·{" "}
+                              {s.channelMappingVerified ? "検証済み" : "未検証"}
+                            </option>
+                          ))}
                         </select>
                       </label>
                       <label className="checkbox-label">
