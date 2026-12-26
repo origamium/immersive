@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "sampleRate": 48000,
+  "bitDepth": 24,
+  "amplitudeDBFS": -30,
+  "sweepSeconds": 10,
+  "startHz": 20,
+  "endHz": 20000,
+  "durationSeconds": 15.16,
+  "firstMarkerSeconds": 1,
+  "sweepStartSeconds": 1.58,
+  "lastMarkerSeconds": 14.58,
+  "referenceSpeaker": null,
+  "assets": [
+    {
+      "speakerId": "FL",
+      "filename": "ess-48k-fl-v1.m4a",
+      "sha256": "db9f13e5455f82590931b93b336d304ba4836aaae11083129b483f576ff06533",
+      "bytes": 1661921
+    },
+    {
+      "speakerId": "FR",
+      "filename": "ess-48k-fr-v1.m4a",
+      "sha256": "b3c3a65a09df23ef8a33a0a3afc6964d3fe9204f665e8dffa7459ce0bec1ffba",
+      "bytes": 1661921
+    }
+  ]
+}
