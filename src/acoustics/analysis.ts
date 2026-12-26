@@ -105,6 +105,10 @@ export function roomModes(room: RoomModel) {
       }
   return modes.sort((a, b) => a.hz - b.hz);
 }
+/** The loudest level in a waterfall. */
+export const waterfallTop = (
+  slices: NonNullable<AnalysisResult["waterfall"]>
+) => Math.max(-100, ...slices.flatMap((s) => s.response.map((p) => p.db)));
 export const listenerDistance = (room: RoomModel, position: Point3) =>
   Math.hypot(...position.map((n, i) => n - room.listener[i]));
 /** A subwoofer behind the seat and within 1 m of it on the floor plan. */

@@ -13,6 +13,7 @@ import {
   responseDistance,
   smooth,
   subBehindSeat,
+  waterfallTop,
 } from "./analysis";
 import { ImpulseChart, ResponseChart, Waterfall } from "./Charts";
 import { captureWav, Recorder } from "./capture";
@@ -60,6 +61,7 @@ import type {
   MeasurementContext,
 } from "./types";
 import "./acoustics.css";
+const WaterfallView = lazy(() => import("./WaterfallView"));
 const AvrPanel = lazy(() =>
   import("../avr/AvrPanel").then((m) => ({ default: m.AvrPanel }))
 );
@@ -93,6 +95,11 @@ const speakerMap: Record<string, [number, number]> = {
   TRL: [36, 75],
   TRR: [64, 75],
 };
+/** A subwoofer sweep stops far below 20 kHz; show only the band it covers. */
+const chartMaxHz = (...results: AnalysisResult[]) =>
+  results.every((r) => r.source === "sweep" && r.context.profile.endHz <= 500)
+    ? 500
+    : 20000;
 const message = (error: unknown) =>
   error instanceof Error
     ? error.message
@@ -790,6 +797,7 @@ export function AcousticLab() {
                       </label>
                     </div>
                     <ResponseChart
+                      maxHz={chartMaxHz(result)}
                       supportedBand={
                         isSM58(result.context) ? [50, 15000] : undefined
                       }
@@ -879,6 +887,9 @@ export function AcousticLab() {
                   {result.waterfall && (
                     <section className="panel">
                       <h2>低域の減衰</h2>
+                      <Suspense fallback={<p>読み込み中…</p>}>
+                        <WaterfallView slices={result.waterfall} />
+                      </Suspense>
                       <Waterfall slices={result.waterfall} />
                     </section>
                   )}
@@ -916,6 +927,7 @@ export function AcousticLab() {
                   <details className="panel">
                     <summary>位相と再現情報</summary>
                     <ResponseChart
+                      maxHz={chartMaxHz(result)}
                       curves={[{ name: "Phase", points: result.response }]}
                       phase
                     />
@@ -1026,6 +1038,7 @@ export function AcousticLab() {
                 {result && comparison ? (
                   <>
                     <ResponseChart
+                      maxHz={chartMaxHz(result, comparison)}
                       curves={[
                         {
                           name: `Before · ${result.title}`,
@@ -1053,6 +1066,24 @@ export function AcousticLab() {
                         <p>共通する周波数範囲が不足しています。</p>
                       );
                     })()}
+                    {result.waterfall && comparison.waterfall && (
+                      <Suspense fallback={<p>読み込み中…</p>}>
+                        <div className="two-col">
+                          {[
+                            { title: "変更前", slices: result.waterfall },
+                            { title: "変更後", slices: comparison.waterfall },
+                          ].map((w, _, both) => (
+                            <WaterfallView
+                              key={w.title}
+                              {...w}
+                              top={Math.max(
+                                ...both.map((b) => waterfallTop(b.slices))
+                              )}
+                            />
+                          ))}
+                        </div>
+                      </Suspense>
+                    )}
                     {comparisonWarnings(result, comparison).length > 0 && (
                       <div className="note">
                         条件に差があります。

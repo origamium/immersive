@@ -75,6 +75,9 @@
 .acoustic-app .mode-list span { background: #2c2c2e; color: var(--muted); }
 .acoustic-app .mode-list strong { color: var(--text); }
 .acoustic-app .speaker-label { color: var(--text); }
+.acoustic-app .axis-label { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.acoustic-app .room-view { isolation: isolate; }
+.acoustic-app .chart figcaption strong { color: var(--text); font-size: 12px; }
 .acoustic-app .measurement-method [aria-pressed=true] { border-color: var(--accent); background: #2c2c2e; color: var(--text); }
 .acoustic-app .microphone-note strong { color: #ff9f0a; }
 .acoustic-app footer { color: var(--muted); letter-spacing: normal; }
