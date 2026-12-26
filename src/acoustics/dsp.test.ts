@@ -244,13 +244,32 @@ describe("browser acoustic DSP", () => {
     const initial = analysis.waterfall[0].response;
     const maximum = initial.reduce((a, b) => (a.db > b.db ? a : b));
     expect(Math.abs(maximum.hz - 63)).toBeLessThan(2);
-    const late = analysis.waterfall.find((slice) => slice.seconds === 0.3);
-    if (!late) throw new Error("Missing waterfall slice");
-    const latePoint = late.response.reduce((a, b) =>
-      Math.abs(a.hz - 63) < Math.abs(b.hz - 63) ? a : b
-    );
-    expect(latePoint.db - maximum.db).toBeLessThan(-25);
-    expect(latePoint.db - maximum.db).toBeGreaterThan(-35);
+    const at = (seconds: number) => {
+      const slice = analysis.waterfall.find((s) => s.seconds === seconds);
+      if (!slice) throw new Error("Missing waterfall slice");
+      return slice.response.reduce((a, b) =>
+        Math.abs(a.hz - 63) < Math.abs(b.hz - 63) ? a : b
+      ).db;
+    };
+    // Once the 100 ms rise is past the direct sound, the slope is the true 100 dB/s.
+    expect(at(0.1) - at(0.4)).toBeCloseTo(30, 0);
+    expect(maximum.db).toBeGreaterThan(at(0.1));
+  });
+
+  it("keeps a weak mode visible beside a strong one in the waterfall", () => {
+    const fs = 8000;
+    // 40 Hz rings strongly; 90 Hz starts 40 dB lower with the same decay.
+    const ir = Float64Array.from({ length: fs * 2 }, (_, i) => {
+      const t = i / fs;
+      return (
+        Math.exp(-6.9 * t) *
+        (Math.sin(2 * Math.PI * 40 * t) + 0.01 * Math.sin(2 * Math.PI * 90 * t))
+      );
+    });
+    const late = analyzeImpulse(ir, fs).waterfall[12].response;
+    const near = (hz: number) =>
+      late.filter((p) => Math.abs(p.hz - hz) < 3).map((p) => p.db);
+    expect(Math.max(...near(90))).toBeGreaterThan(Math.max(...near(75)) + 6);
   });
 
   it("returns complete SM58 analysis at both supported browser rates", () => {

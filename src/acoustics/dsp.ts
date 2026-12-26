@@ -322,21 +322,22 @@ export function analyzeImpulse(
     });
   }
   const waterfall: NonNullable<AnalysisResult["waterfall"]> = [];
+  // Sliding window as in REW's room waterfall: a 100 ms Hann rise up to the slice time,
+  // then 500 ms of Tukey (its last quarter falls). A sharp edge would hide weak modes.
+  const rise = Math.floor(sampleRate * 0.1),
+    hold = Math.floor(sampleRate * 0.5),
+    fall = Math.floor(hold / 4);
+  const window = Float64Array.from({ length: rise + hold }, (_, i) => {
+    const edge = Math.min(1, i / rise, (rise + hold - i) / fall);
+    return 0.5 * (1 - Math.cos(Math.PI * edge));
+  });
   for (let ms = 0; ms <= 500; ms += 25) {
     const start = peak + Math.floor((ms * sampleRate) / 1000);
     if (start >= ir.length) break;
-    const window = Float64Array.from(
-      ir.subarray(
-        start,
-        Math.min(ir.length, start + Math.floor(sampleRate * 0.5))
-      )
-    );
-    const ramp = Math.min(64, window.length);
-    if (ms > 0) for (let i = 0; i < ramp; i++) window[i] *= i / ramp;
     waterfall.push({
       seconds: ms / 1000,
       response: frequencyResponse(
-        window,
+        window.map((w, i) => w * (ir[start - rise + i] ?? 0)),
         sampleRate,
         20,
         Math.min(1000, maxHz)
