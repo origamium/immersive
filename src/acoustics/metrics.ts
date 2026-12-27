@@ -110,8 +110,9 @@ export interface EarlyResponse {
   /** Seconds from the direct sound to the first sample. */
   start: number;
   sampleRate: number;
-  /** Relative to the direct sound's peak. */
+  /** Relative to the direct sound's peak, which is `peak` on the scale of the whole response. */
   impulse: number[];
+  peak: number;
   /** Envelope between 500 Hz and 8 kHz, in dB relative to the direct sound. */
   envelope: number[];
 }
@@ -136,6 +137,7 @@ export function earlyResponse(ir: Samples, sampleRate: number): EarlyResponse {
   return {
     start: (start - direct) / sampleRate,
     sampleRate,
+    peak,
     impulse: Array.from(ir.subarray(start, end), (x) => round(x / peak, 5)),
     envelope: Array.from(level.subarray(start, end), (x) =>
       round(Math.max(-80, dB((x / level[direct]) ** 2)), 1)

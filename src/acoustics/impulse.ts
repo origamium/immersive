@@ -1,4 +1,4 @@
-import { analyzeImpulse, DSP_VERSION, frequencyResponse } from "./dsp";
+import { DSP_VERSION, describeImpulse, frequencyResponse } from "./dsp";
 import type { AnalysisResult, MeasurementContext } from "./types";
 
 /** First channel of a PCM (16/24/32-bit) or IEEE float (32/64-bit) WAV. */
@@ -71,21 +71,13 @@ export function impulseResult(
   context: MeasurementContext
 ): AnalysisResult {
   const { sampleRate, samples } = decodeWav(bytes);
-  const { peak, decay, waterfall } = analyzeImpulse(samples, sampleRate);
+  let peak = 0;
+  for (let i = 1; i < samples.length; i++)
+    if (Math.abs(samples[i]) > Math.abs(samples[peak])) peak = i;
   const start = Math.max(0, peak - Math.floor(sampleRate * 0.25)),
-    end = Math.min(samples.length, peak + Math.floor(sampleRate * 2.5));
-  const segment = samples.subarray(start, end);
-  const impulse: NonNullable<AnalysisResult["impulse"]> = [],
-    stride = Math.max(1, Math.floor(segment.length / 4000));
-  for (let i = 0; i < segment.length; i += stride) {
-    let top = i;
-    for (let j = i + 1; j < Math.min(segment.length, i + stride); j++)
-      if (Math.abs(segment[j]) > Math.abs(segment[top])) top = j;
-    impulse.push({
-      seconds: (start + top - peak) / sampleRate,
-      value: segment[top],
-    });
-  }
+    end = Math.min(samples.length, peak + Math.floor(sampleRate * 2.5)),
+    segment = samples.slice(start, end),
+    high = Math.min(20000, sampleRate * 0.45);
   let clipped = 0;
   for (const x of samples) if (Math.abs(x) >= 1) clipped++;
   return {
@@ -97,21 +89,15 @@ export function impulseResult(
     source: "impulse-import",
     title,
     context: structuredClone(context),
-    response: frequencyResponse(segment, sampleRate),
+    response: frequencyResponse(segment, sampleRate, 20, high),
     quality: {
       level: clipped ? "invalid" : "relative",
-      reasons: [
-        "外部IR。原音・時刻基準・入力処理を検証していません。",
-        "周波数応答は伝達ゲイン。感度校正値だけで絶対SPLへ変換しません。",
-        `SHA-256 ${digest}`,
-      ],
+      reasons: ["ほかで作られたインパルス応答です", `SHA-256 ${digest}`],
       snrDB: null,
       clippedSamples: clipped,
       driftPPM: null,
     },
-    impulse,
-    decay,
-    waterfall,
+    ...describeImpulse(segment, sampleRate, peak - start, 20, high),
     delaySeconds: null,
     rawArtifactId: null,
   };

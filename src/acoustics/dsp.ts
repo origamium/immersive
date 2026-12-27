@@ -3,6 +3,7 @@ import {
   arrival,
   clarity,
   distortion,
+  type EarlyResponse,
   earlyResponse,
   groupDelay,
   octaveBand,
@@ -236,10 +237,67 @@ export function analyzeImpulse(
         sampleRate,
         20,
         Math.min(1000, maxHz)
-      ),
+      ).map(({ hz, db }) => ({ hz, db })),
     });
   }
   return { peak, decay, waterfall };
+}
+
+/** The response of only the first milliseconds after the direct sound: the loudspeaker with little of the room. A shorter window reaches less far down. */
+export function gatedResponse(
+  { start, sampleRate, impulse, peak }: EarlyResponse,
+  milliseconds: number,
+  maxHz: number,
+  calibration: ResponsePoint[] = []
+): ResponsePoint[] {
+  const direct = Math.round(-start * sampleRate),
+    kept = Math.round((milliseconds / 1000) * sampleRate),
+    samples = new Float64Array(16384);
+  for (let i = 0; i < Math.min(impulse.length, direct + kept); i++) {
+    // Rises within the first half of the lead-in and falls over the second half of the window.
+    const edge = Math.min(
+      1,
+      i / Math.max(1, direct / 2),
+      (direct + kept - i) / (kept / 2)
+    );
+    samples[i] = impulse[i] * peak * 0.5 * (1 - Math.cos(Math.PI * edge));
+  }
+  return frequencyResponse(samples, sampleRate, 1000 / milliseconds, maxHz).map(
+    ({ hz, db }) => ({ hz, db: db - (calibrationOffset(calibration, hz) ?? 0) })
+  );
+}
+
+/** Everything that an impulse response tells on its own. `zero` is the sample at time zero, and the response reaches from `minHz` to `maxHz`. */
+export function describeImpulse(
+  ir: Float64Array,
+  sampleRate: number,
+  zero: number,
+  minHz: number,
+  maxHz: number
+) {
+  const impulse: NonNullable<AnalysisResult["impulse"]> = [],
+    stride = Math.max(1, Math.floor(ir.length / 4000));
+  for (let i = 0; i < ir.length; i += stride) {
+    let peak = i;
+    for (let j = i + 1; j < Math.min(ir.length, i + stride); j++)
+      if (Math.abs(ir[j]) > Math.abs(ir[peak])) peak = j;
+    impulse.push({ seconds: (peak - zero) / sampleRate, value: ir[peak] });
+  }
+  const { decay, waterfall } = analyzeImpulse(ir, sampleRate, maxHz),
+    { bands, sti } = clarity(ir, sampleRate, maxHz),
+    // A subwoofer has no sharp direct sound to look for.
+    full = minHz < 1000 && maxHz > 7500;
+  return {
+    impulse,
+    decay,
+    waterfall,
+    polarity: full ? polarity(ir, sampleRate) : null,
+    early: full ? earlyResponse(ir, sampleRate) : undefined,
+    clarity: bands,
+    sti,
+    groupDelay: groupDelay(ir, sampleRate, zero, minHz, maxHz),
+    spectrogram: spectrogram(ir, sampleRate, zero, minHz, maxHz),
+  };
 }
 
 /** Band-limited interpolation used both for clock correction and sub-sample timing. */
@@ -422,7 +480,8 @@ export function recoverImpulse(
   };
 }
 
-function calibrationOffset(points: ResponsePoint[], hz: number) {
+/** What a microphone's calibration file says at one frequency, or null outside it. */
+export function calibrationOffset(points: ResponsePoint[], hz: number) {
   if (!points.length || hz < points[0].hz || hz > points[points.length - 1].hz)
     return null;
   for (let i = 0; i < points.length; i++) {
@@ -449,18 +508,10 @@ export function analyzeSweep(
   const context = structuredClone(input),
     config: SweepConfig = { ...context.profile, sampleRate };
   const dsp = recoverImpulse(samples, config, onProgress);
-  onProgress?.("周波数応答・帯域減衰・ウォーターフォールを計算中…");
-  const { decay, waterfall } = analyzeImpulse(
-    dsp.ir,
-    sampleRate,
-    config.endHz * 0.95
-  );
-  const response = frequencyResponse(
-    dsp.ir,
-    sampleRate,
-    config.startHz * 1.05,
-    config.endHz * 0.95
-  );
+  onProgress?.("応答を計算しています");
+  const low = config.startHz * 1.05,
+    high = config.endHz * 0.95,
+    response = frequencyResponse(dsp.ir, sampleRate, low, high);
   const reasons: string[] = [],
     calibration = context.calibration;
   let covered = true;
@@ -485,30 +536,14 @@ export function analyzeSweep(
           360) %
           360) -
         180;
-  const impulse: NonNullable<AnalysisResult["impulse"]> = [],
-    stride = Math.max(1, Math.floor(dsp.ir.length / 4000));
-  for (let i = 0; i < dsp.ir.length; i += stride) {
-    let peak = i;
-    for (let j = i + 1; j < Math.min(dsp.ir.length, i + stride); j++)
-      if (Math.abs(dsp.ir[j]) > Math.abs(dsp.ir[peak])) peak = j;
-    impulse.push({
-      seconds: (peak - dsp.preRoll) / sampleRate,
-      value: dsp.ir[peak],
-    });
-  }
-  const date = new Date().toISOString(),
-    top = config.endHz * 0.95,
-    // The timing marker spans 2–8 kHz; a subwoofer's sweep has nothing there.
-    full = config.startHz < 1000 && config.endHz > 8000,
-    speech = clarity(dsp.ir, sampleRate, top);
   return {
     schemaVersion: 1,
     id: crypto.randomUUID(),
     sessionId: crypto.randomUUID(),
-    createdAt: date,
+    createdAt: new Date().toISOString(),
     version: DSP_VERSION,
     source: "sweep",
-    title: `${context.speakerId} · ${context.positionName || "測定点"} · ${date}`,
+    title: `${context.speakerId} · ${context.positionName || "測定点"}`,
     context,
     response,
     quality: {
@@ -521,30 +556,12 @@ export function analyzeSweep(
       clippedSamples: dsp.clippedSamples,
       driftPPM: dsp.driftPPM,
     },
-    impulse,
-    decay,
-    waterfall,
-    delaySeconds: full
-      ? arrival(dsp.ir, sampleRate, dsp.preRoll, dsp.marker)
-      : null,
-    polarity: full ? polarity(dsp.ir, sampleRate) : null,
-    early: full ? earlyResponse(dsp.ir, sampleRate) : undefined,
-    clarity: speech.bands,
-    sti: speech.sti,
-    groupDelay: groupDelay(
-      dsp.ir,
-      sampleRate,
-      dsp.preRoll,
-      config.startHz * 1.05,
-      top
-    ),
-    spectrogram: spectrogram(
-      dsp.ir,
-      sampleRate,
-      dsp.preRoll,
-      config.startHz * 1.05,
-      top
-    ),
+    ...describeImpulse(dsp.ir, sampleRate, dsp.preRoll, low, high),
+    // The timing marker spans 2–8 kHz; a subwoofer's sweep has nothing there.
+    delaySeconds:
+      low < 1000 && high > 7500
+        ? arrival(dsp.ir, sampleRate, dsp.preRoll, dsp.marker)
+        : null,
     distortion: distortion(
       dsp.deconvolved,
       dsp.preRoll,

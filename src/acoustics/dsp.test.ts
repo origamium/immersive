@@ -6,6 +6,7 @@ import {
   analyzeSweep,
   decayFit,
   frequencyResponse,
+  gatedResponse,
   generateStimulus,
   recoverImpulse,
   type SweepConfig,
@@ -14,6 +15,7 @@ import {
 } from "./dsp";
 import { convolve, fft, transform } from "./fft";
 import { analyzeLocalCapture, readCaptureSamples } from "./localAnalysis";
+import { earlyResponse } from "./metrics";
 import type { LocalCapture } from "./types";
 
 const localRead = vi.hoisted(() => vi.fn());
@@ -278,18 +280,11 @@ describe("browser acoustic DSP", () => {
         name: "synthetic identity",
         sha256: "fixture",
         orientation: "0",
-        splOffsetDB: 94,
         points: [
           { hz: 20, db: 0 },
           { hz: 20000, db: 0 },
         ],
       };
-      context.processing = {
-        echoCancellation: false,
-        autoGainControl: false,
-        noiseSuppression: false,
-      };
-      context.timingVerified = true;
       const result = analyzeSweep(
         capture(generateStimulus({ ...context.profile, sampleRate })),
         sampleRate,
@@ -312,6 +307,26 @@ describe("browser acoustic DSP", () => {
         expect(Math.abs(point.db - 20 * Math.log10(0.4))).toBeLessThan(0.3);
     }
   }, 20000);
+
+  it("windows a reflection away and leaves the direct sound's response", () => {
+    const fs = 48000,
+      ir = new Float64Array(fs);
+    ir[4000] = 0.5;
+    ir[4000 + Math.round(fs * 0.008)] = 0.4;
+    const early = earlyResponse(ir, fs);
+    const ripple = (milliseconds: number) => {
+      const levels = gatedResponse(early, milliseconds, 20000).map((p) => p.db);
+      return Math.max(...levels) - Math.min(...levels);
+    };
+    expect(ripple(5)).toBeLessThan(0.1);
+    expect(ripple(40)).toBeGreaterThan(10);
+    const flat = gatedResponse(early, 5, 20000, [
+      { hz: 20, db: 3 },
+      { hz: 20000, db: 3 },
+    ]);
+    expect(flat[0].hz).toBeCloseTo(200);
+    expect(flat[100].db).toBeCloseTo(20 * Math.log10(0.5) - 3, 1);
+  });
 
   it("measures ambient digital levels without claiming SPL", () => {
     const samples = Float32Array.from(
@@ -339,7 +354,6 @@ describe("local analysis raw preservation", () => {
     chunkCount: 2,
     status: "complete",
     purpose: "sweep",
-    analysisOwner: "browser",
   });
 
   it("copies complete chunks and refuses missing or inconsistent frames", async () => {
