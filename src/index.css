@@ -23,10 +23,17 @@
   color-scheme: light dark;
   background: var(--page);
   color: var(--text);
+  font-size: 17px;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+/* On iOS, the text size chosen in the settings of the device. */
+@supports (-webkit-touch-callout: none) {
+  :root {
+    font: -apple-system-body;
+  }
 }
 @media (prefers-color-scheme: light) {
   :root {
