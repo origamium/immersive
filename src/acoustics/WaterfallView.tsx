@@ -10,6 +10,7 @@ import {
   type Vector3Tuple,
 } from "three";
 import { waterfallTop } from "./analysis";
+import { decibels, ramp } from "./Charts";
 import type { AnalysisResult } from "./types";
 
 const MIN_HZ = 20,
@@ -19,7 +20,7 @@ const WIDTH = 2.6,
   HEIGHT = 1.4,
   DEPTH = 2;
 const CENTRE = new Vector3(-0.1, 0.35, 0);
-const ramp = ["#10243c", "#0a84ff", "#d9ecff"].map((c) => new Color(c));
+const shades = ramp.map((c) => new Color(c));
 const xOf = (hz: number) =>
   (Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ) - 0.5) * WIDTH;
 
@@ -95,8 +96,8 @@ export default function WaterfallView({
           (slices[r].seconds / end - 0.5) * DEPTH
         );
         const shade = new Color().lerpColors(
-          ramp[level < 0.5 ? 0 : 1],
-          ramp[level < 0.5 ? 1 : 2],
+          shades[level < 0.5 ? 0 : 1],
+          shades[level < 0.5 ? 1 : 2],
           level < 0.5 ? level * 2 : level * 2 - 1
         );
         color.push(shade.r, shade.g, shade.b);
@@ -149,7 +150,7 @@ export default function WaterfallView({
     <figure className="chart">
       {title && <h3>{title}</h3>}
       <div
-        className="room-view"
+        className="stage"
         role="img"
         aria-label={`${title ?? "低域の減衰"}の3D表示。${MIN_HZ}〜${MAX_HZ} Hz、0〜${(end * 1000).toFixed(0)} ms。最大は${peak.hz.toFixed(0)} Hz`}
       >
@@ -185,7 +186,7 @@ export default function WaterfallView({
             ]}
           >
             <sphereGeometry args={[0.035, 16, 16]} />
-            <meshBasicMaterial color="#ff9f0a" />
+            <meshBasicMaterial color="#ffffff" />
           </mesh>
           {[20, 30, 50, 100, 200, 300].map((hz) => (
             <Label key={hz} position={[xOf(hz), 0, front + 0.16]}>
@@ -224,7 +225,7 @@ export default function WaterfallView({
         <strong>
           {point.hz.toFixed(1)} Hz ·{" "}
           {(slices[spot.row].seconds * 1000).toFixed(0)} ms ·{" "}
-          {(point.db - top).toFixed(1)} dB
+          {decibels(point.db - top)}
         </strong>
       </figcaption>
     </figure>
