@@ -150,7 +150,6 @@ describe("browser acoustic DSP", () => {
     context.referenceSpeaker = "FL";
     Object.assign(context.profile, sub);
     const analysis = analyzeSweep(samples, 48000, context);
-    expect(analysis.quality.reasons.join()).toContain("FLの音響マーカー");
     expect(analysis.delaySeconds).toBeNull();
     expect(analysis.decay?.map((d) => d.hz)).toEqual([63, 125, 250]);
     expect(analysis.waterfall?.[0].response.at(-1)?.hz).toBeLessThan(400);
@@ -298,11 +297,8 @@ describe("browser acoustic DSP", () => {
       );
       expect(result.source).toBe("sweep");
       expect(result.quality.level).toBe("relative");
-      expect(
-        result.quality.reasons.some((reason) => reason.includes("SM58"))
-      ).toBe(true);
-      expect(result.context.timingVerified).toBe(false);
-      expect(result.delaySeconds).toBeNull();
+      // The same loudspeaker plays the markers, so it arrives with them.
+      expect(Math.abs(result.delaySeconds ?? 1)).toBeLessThan(2e-6);
       expect(result.impulse?.length).toBeGreaterThan(3000);
       expect(result.decay?.length).toBe(8);
       expect(result.waterfall?.length).toBe(21);
@@ -322,16 +318,14 @@ describe("browser acoustic DSP", () => {
       { length: 48000 },
       (_, i) => 0.1 * Math.sin((2 * Math.PI * 1000 * i) / 48000)
     );
-    const result = analyzeAmbient(samples, 48000, initialContext());
+    const result = analyzeAmbient(samples, 48000);
     expect(result.rmsDBFS).toBeCloseTo(-23.0103, 3);
     expect(result.peakDBFS).toBeCloseTo(-20, 3);
     expect(result.clippedSamples).toBe(0);
     const peak = result.spectrum.reduce((a, b) => (a.db > b.db ? a : b));
     expect(Math.abs(peak.hz - 1000)).toBeLessThan(15);
     samples[42] = 1;
-    expect(
-      analyzeAmbient(samples, 48000, initialContext()).clippedSamples
-    ).toBe(1);
+    expect(analyzeAmbient(samples, 48000).clippedSamples).toBe(1);
   });
 });
 

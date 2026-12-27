@@ -1,3 +1,11 @@
+import type {
+  ClarityMetric,
+  DistortionPoint,
+  EarlyResponse,
+  GroupDelayPoint,
+  Spectrogram,
+} from "./metrics";
+
 export type RouteKind =
   | "mac-usb"
   | "mac-hdmi"
@@ -120,7 +128,19 @@ export interface AnalysisResult {
   impulse?: { seconds: number; value: number }[];
   decay?: DecayMetric[];
   waterfall?: { seconds: number; response: ResponsePoint[] }[];
+  /** Arrival of the direct sound after the timing marker of the reference loudspeaker. */
   delaySeconds: number | null;
+  /** Direction of the first movement below 1 kHz. */
+  polarity?: 1 | -1 | null;
+  early?: EarlyResponse;
+  clarity?: ClarityMetric[];
+  /** Speech transmission index without background noise. */
+  sti?: number | null;
+  groupDelay?: GroupDelayPoint[];
+  spectrogram?: Spectrogram;
+  distortion?: DistortionPoint[];
+  /** What the background noise before the sweep amounts to on the scale of `response`. */
+  noiseFloor?: ResponsePoint[];
   rawArtifactId: string | null;
   localCaptureId?: string;
 }

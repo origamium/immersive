@@ -14,7 +14,7 @@ self.onmessage = ({ data }: MessageEvent<AnalysisRequest>) => {
   try {
     const result =
       data.mode === "ambient"
-        ? analyzeAmbient(data.samples, data.sampleRate, data.context)
+        ? analyzeAmbient(data.samples, data.sampleRate)
         : analyzeSweep(data.samples, data.sampleRate, data.context, (message) =>
             self.postMessage({ type: "progress", message })
           );
