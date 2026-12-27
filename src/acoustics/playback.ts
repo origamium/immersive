@@ -70,10 +70,16 @@ export async function play(
     Omit<Playback, "stop" | "failure"> & { ready?: boolean }
   >(endpoint, "prepare", { kind: "acoustic", asset, title, loop });
   const timers: ReturnType<typeof setInterval>[] = [];
-  const stop = async () => {
+  let stopped: Promise<void> | undefined;
+  const stop = () => {
     signal.removeEventListener("abort", stop);
     timers.forEach(clearInterval);
-    await linkRequest(endpoint, "stop").catch(() => {});
+    // Whoever tidies up after an abort waits for the same answer.
+    stopped ??= linkRequest(endpoint, "stop").then(
+      () => {},
+      () => {}
+    );
+    return stopped;
   };
   signal.addEventListener("abort", stop);
   try {
