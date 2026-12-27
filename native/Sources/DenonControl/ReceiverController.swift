@@ -107,7 +107,8 @@ public actor ReceiverController {
     }
     private func save() throws {
         let data=try JSONEncoder().encode(journal)
-        try data.write(to:journalURL,options:[.atomic,.completeFileProtectionUnlessOpen])
+        // Read again when the service restarts, which can happen while the device is locked.
+        try data.write(to:journalURL,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:journalURL.path)
     }
     private func checkMeasurement(_ state: ReceiverState) {
