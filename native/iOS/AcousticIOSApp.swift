@@ -9,7 +9,10 @@ struct AcousticIOSApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
-                Tab("音響", systemImage: "waveform", value: "acoustics") { MeasurementWebView().ignoresSafeArea(edges: .bottom).preferredColorScheme(.dark) }
+                Tab("音響", systemImage: "waveform", value: "acoustics") {
+                    // The page has this background too, so that the status bar belongs to it.
+                    MeasurementWebView().ignoresSafeArea(edges: .bottom).background(Color(.systemGroupedBackground))
+                }
                 Tab("アンプ", systemImage: "hifireceiver", value: "receiver") { ReceiverView() }
                 Tab("ディスプレイ", systemImage: "tv", value: "display") { DisplayLabView() }
                 Tab("機器", systemImage: "appletvremote.gen4", value: "devices") { DevicesView() }
@@ -40,7 +43,8 @@ struct MeasurementWebView: UIViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(WebBridge(), contentWorld: .page, name: WebBridge.name)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        webView.allowsBackForwardNavigationGestures = true
+        // Nothing white shows up before the page is there.
+        webView.isOpaque = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.load(URLRequest(url: URL(string: "\(Self.origin.scheme)://\(Self.origin.host)/")!))
         return webView
@@ -140,7 +144,7 @@ private extension UIAlertController {
     }
 }
 
-/// Serves files from the bundled `dist`. Unknown paths get `index.html` (client-side routes such as `/visualizer`).
+/// Serves files from the bundled `dist`; `/` and anything unknown get `index.html`.
 final class BundledSite: NSObject, WKURLSchemeHandler {
     private let root = Bundle.main.resourceURL!.appendingPathComponent("dist", isDirectory: true).standardizedFileURL
 
