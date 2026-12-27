@@ -10,7 +10,7 @@ export async function readCaptureSamples(
 ): Promise<Float32Array> {
   signal.throwIfAborted();
   if (!["complete", "uploaded"].includes(capture.status))
-    throw new Error("中断または録音中の原音は解析できません。");
+    throw new Error("中断した録音は解析できません");
   if (
     ![44100, 48000].includes(capture.sampleRate) ||
     !Number.isSafeInteger(capture.frames) ||
@@ -19,7 +19,7 @@ export async function readCaptureSamples(
     !Number.isSafeInteger(capture.chunkCount) ||
     capture.chunkCount <= 0
   )
-    throw new Error("録音情報が対応範囲外です（44.1/48 kHz、120秒以内）。");
+    throw new Error("この録音は解析できる形式ではありません");
   const samples = new Float32Array(capture.frames);
   let position = 0;
   for (let i = 0; i < capture.chunkCount; i++) {
@@ -30,16 +30,15 @@ export async function readCaptureSamples(
       chunk.byteLength === 0 ||
       chunk.byteLength % 4 !== 0
     )
-      throw new Error(`録音チャンク${i + 1}が欠落または破損しています。`);
+      throw new Error("録音の一部が欠落しています");
     const values = new Float32Array(chunk);
     if (position + values.length > samples.length)
-      throw new Error("PCMのフレーム数が録音情報と一致しません。");
+      throw new Error("録音の一部が欠落しています");
     samples.set(values, position);
     position += values.length;
   }
   signal.throwIfAborted();
-  if (position !== capture.frames)
-    throw new Error("PCMに欠落があります。原音は保存されています。");
+  if (position !== capture.frames) throw new Error("録音の一部が欠落しています");
   return samples;
 }
 
@@ -49,7 +48,7 @@ async function runWorker<T>(
   signal: AbortSignal,
   onProgress?: (s: string) => void
 ): Promise<T> {
-  onProgress?.("保存済みの原音を読み込み中…");
+  onProgress?.("録音を読み込んでいます");
   const samples = await readCaptureSamples(capture, signal);
   signal.throwIfAborted();
   return new Promise<T>((resolve, reject) => {
@@ -70,15 +69,11 @@ async function runWorker<T>(
     signal.addEventListener("abort", abort, { once: true });
     worker.onerror = () => {
       cleanup();
-      reject(
-        new Error(
-          "解析ワーカーが停止しました。原音を保持したまま再解析できます。"
-        )
-      );
+      reject(new Error("解析が途中で止まりました。録音は残っています"));
     };
     worker.onmessageerror = () => {
       cleanup();
-      reject(new Error("解析結果を読み取れませんでした。"));
+      reject(new Error("解析が途中で止まりました。録音は残っています"));
     };
     worker.onmessage = ({ data }) => {
       if (data.type === "progress") {
@@ -87,7 +82,7 @@ async function runWorker<T>(
       }
       cleanup();
       if (data.type === "result") resolve(data.result);
-      else reject(new Error(data.message || "音響解析に失敗しました。"));
+      else reject(new Error(data.message || "解析できませんでした"));
     };
     if (signal.aborted) {
       abort();
@@ -114,13 +109,14 @@ export async function analyzeLocalCapture(
   onProgress?: (s: string) => void
 ): Promise<AnalysisResult> {
   if (capture.purpose && capture.purpose !== "sweep")
-    throw new Error("この原音はスイープ測定ではありません。");
+    throw new Error("この録音はスイープ測定ではありません");
   const result = await runWorker<AnalysisResult>(
     capture,
     "sweep",
     signal,
     onProgress
   );
+  result.quality.reasons.push(...(capture.context.receiver?.notes ?? []));
   result.localCaptureId = capture.id;
   result.sessionId = capture.id;
   return result;
@@ -132,6 +128,14 @@ export function analyzeLocalAmbientCapture(
   onProgress?: (s: string) => void
 ): Promise<ReturnType<typeof analyzeAmbient>> {
   if (capture.purpose && capture.purpose !== "ambient")
-    return Promise.reject(new Error("この原音は暗騒音測定ではありません。"));
+    return Promise.reject(new Error("この録音は暗騒音の測定ではありません"));
   return runWorker(capture, "ambient", signal, onProgress);
+}
+
+/** The whole impulse response of a sweep, for export or another time window. `zero` is the arrival of the timing marker. */
+export function impulseOf(
+  capture: LocalCapture,
+  signal: AbortSignal
+): Promise<{ samples: Float32Array<ArrayBuffer>; zero: number }> {
+  return runWorker(capture, "impulse", signal);
 }
