@@ -1,9 +1,11 @@
-import { Html, OrbitControls } from "@react-three/drei";
+import { OrbitControls } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { useMemo } from "react";
 import { BoxGeometry, EdgesGeometry } from "three";
 import { speakerName } from "./defaults";
+import { StageLabel } from "./StageLabel";
 import type { RoomModel } from "./types";
+import { useLight } from "./ui";
 
 /** The room as entered, with every loudspeaker in its place. */
 export default function MeasurementRoom({
@@ -13,7 +15,8 @@ export default function MeasurementRoom({
   room: RoomModel;
   selected: string[];
 }) {
-  const { width, height, depth } = room;
+  const { width, height, depth } = room,
+    seat = useLight() ? "#3a3a3c" : "#f2f2f7";
   const edges = useMemo(
     () => new EdgesGeometry(new BoxGeometry(width, height, depth)),
     [width, height, depth]
@@ -38,20 +41,13 @@ export default function MeasurementRoom({
             <meshStandardMaterial
               color={
                 s.id === "席"
-                  ? "#f2f2f7"
+                  ? seat
                   : selected.includes(s.id)
                     ? "#0a84ff"
                     : "#8e8e93"
               }
             />
-            <Html
-              position={[0, 0.25, 0]}
-              center
-              zIndexRange={[1, 0]}
-              style={{ pointerEvents: "none" }}
-            >
-              <span className="axis-label">{speakerName(s.id)}</span>
-            </Html>
+            <StageLabel position={[0, 0.25, 0]}>{speakerName(s.id)}</StageLabel>
           </mesh>
         ))}
         <OrbitControls

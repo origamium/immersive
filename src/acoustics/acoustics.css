@@ -1,12 +1,5 @@
-/* The dark colours and measures of iOS: grouped lists, segmented controls, alerts. */
+/* The measures of iOS: grouped lists, segmented controls, alerts. The colours are in index.css. */
 .lab {
-  --group: #1c1c1e;
-  --raised: #2c2c2e;
-  --line: #38383a;
-  --quiet: #98989f;
-  --accent: #0a84ff;
-  --danger: #ff453a;
-  color: #f2f2f7;
   font: 17px / 1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue",
     "Hiragino Sans", "Noto Sans JP", sans-serif;
   font-variant-numeric: tabular-nums;
@@ -41,7 +34,7 @@
 }
 
 .lab > nav {
-  background: #000000;
+  background: var(--page);
   border-radius: 0;
   padding: calc(8px + env(safe-area-inset-top)) max(16px, 50% - 434px) 8px;
   position: sticky;
@@ -72,12 +65,12 @@
   padding: 0 2px;
 }
 .lab .segments button:is([aria-pressed="true"], [aria-current]) {
-  background: #48484a;
-  color: #ffffff;
+  background: var(--chosen);
+  color: var(--text);
   font-weight: 600;
 }
 .lab main .segments {
-  background: var(--raised);
+  background: var(--fill);
   border-radius: 10px;
   padding: 2px;
 }
@@ -119,7 +112,7 @@
   margin-top: -14px;
 }
 .lab .note a {
-  margin-left: 0.75em;
+  margin-right: 0.75em;
   white-space: nowrap;
 }
 .lab .note.problem {
@@ -200,7 +193,7 @@
 .lab .row.link::after,
 .lab .entry > :first-child::after,
 .lab summary::after {
-  border: solid #636366;
+  border: solid var(--faint);
   border-width: 2px 2px 0 0;
   content: "";
   height: 8px;
@@ -290,7 +283,7 @@
 .lab select option,
 .lab select optgroup {
   background: var(--raised);
-  color: #f2f2f7;
+  color: var(--text);
 }
 .lab input:not([type]),
 .lab input[type="search"] {
@@ -305,11 +298,11 @@
   text-align: left;
 }
 .lab ::placeholder {
-  color: #636366;
+  color: var(--faint);
 }
 .lab input[type="number"] {
   appearance: textfield;
-  background: var(--raised);
+  background: var(--fill);
   border-radius: 8px;
   min-height: 34px;
   padding: 0 8px;
@@ -326,7 +319,7 @@
   gap: 8px;
 }
 .lab .quantity input {
-  color: #f2f2f7;
+  color: var(--text);
 }
 .lab .point {
   gap: 6px;
@@ -339,7 +332,7 @@
   width: 3.9em;
 }
 .lab input[type="checkbox"] {
-  accent-color: #30d158;
+  accent-color: var(--on);
   flex-shrink: 0;
 }
 .lab .primary {
@@ -356,7 +349,7 @@
   justify-content: flex-start;
 }
 .lab .chips button {
-  background: var(--raised);
+  background: var(--fill);
   border-radius: 999px;
   font-size: 15px;
   min-height: 34px;
@@ -415,7 +408,7 @@
   position: relative;
 }
 .lab .map .screen {
-  background: #636366;
+  background: var(--faint);
   border-radius: 2px;
   height: 3px;
   left: 33%;
@@ -424,7 +417,7 @@
   width: 34%;
 }
 .lab .map .seat {
-  background: #48484a;
+  background: var(--solid);
   border-radius: 6px 6px 10px 10px;
   height: 26px;
   left: calc(50% - 15px);
@@ -433,7 +426,7 @@
   width: 30px;
 }
 .lab .map button {
-  background: var(--raised);
+  background: var(--fill);
   border-radius: 12px;
   font-size: 15px;
   height: 44px;
@@ -469,7 +462,7 @@
 }
 @keyframes sounding {
   50% {
-    box-shadow: 0 0 0 6px rgb(10 132 255 / 35%);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent);
   }
 }
 
@@ -494,7 +487,7 @@
 }
 .lab meter {
   appearance: none;
-  background: var(--raised);
+  background: var(--fill);
   border-radius: 3px;
   flex: 1;
   height: 6px;
@@ -506,7 +499,7 @@
   height: 100%;
 }
 .lab meter::-webkit-meter-optimum-value {
-  background: #f2f2f7;
+  background: var(--text);
 }
 .lab .meter .value {
   width: 4.5em;
@@ -566,16 +559,18 @@
   stroke-width: 2px;
 }
 .lab .chart .shade {
-  fill: rgb(255 255 255 / 7%);
+  fill: var(--text);
+  opacity: 0.07;
 }
 .lab .chart line.marker {
-  stroke: rgb(255 255 255 / 16%);
+  opacity: 0.16;
+  stroke: var(--text);
 }
 .lab .chart line.marker.strong {
-  stroke: rgb(255 255 255 / 45%);
+  opacity: 0.45;
 }
 .lab .chart line.cursor {
-  stroke: #f2f2f7;
+  stroke: var(--text);
 }
 .lab figcaption {
   align-items: baseline;
@@ -592,7 +587,7 @@
   order: 1;
 }
 .lab figcaption :is(b, strong) {
-  color: #f2f2f7;
+  color: var(--text);
   font-weight: 600;
 }
 .lab figcaption b {
@@ -625,8 +620,8 @@
   padding: 4px 16px 0;
 }
 .lab .axis-label {
-  color: #c7c7cc;
   font-size: 11px;
+  opacity: 0.8;
   white-space: nowrap;
 }
 .lab .pair {
@@ -669,7 +664,7 @@
   margin-top: 20px;
 }
 .lab .alert button {
-  background: #48484a;
+  background: var(--solid);
   border-radius: 999px;
   flex: 1;
   font-weight: 600;

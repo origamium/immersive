@@ -352,6 +352,16 @@ export class Signal<T> {
 export const useSignal = <T,>(signal: Signal<T>) =>
   useSyncExternalStore(signal.subscribe, () => signal.value);
 
+const lightScreen = () => matchMedia("(prefers-color-scheme: light)");
+const watchScreen = (changed: () => void) => {
+  const screen = lightScreen();
+  screen.addEventListener("change", changed);
+  return () => screen.removeEventListener("change", changed);
+};
+/** Whether the device shows light screens. For pictures that cannot take their colours from the style sheet. */
+export const useLight = () =>
+  useSyncExternalStore(watchScreen, () => lightScreen().matches);
+
 /** The width of an element in CSS pixels, so that a drawing can use real sizes. */
 export function useWidth() {
   const [width, setWidth] = useState(0);

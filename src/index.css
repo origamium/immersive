@@ -1,37 +1,59 @@
 @import "tailwindcss";
 
+/* The system colours of iOS, dark and light. */
 :root {
-  color-scheme: dark;
-  background: #000000;
-  color: #f2f2f7;
+  --page: #000000;
+  --group: #1c1c1e;
+  --raised: #2c2c2e;
+  --fill: #2c2c2e;
+  --solid: #48484a;
+  --chosen: #48484a;
+  --line: #38383a;
+  --text: #f2f2f7;
+  --quiet: #98989f;
+  --faint: #636366;
+  --accent: #0a84ff;
+  --danger: #ff453a;
+  --on: #30d158;
+  /* Checked for contrast on the group and for colour vision deficiencies, in this order. */
+  --series-1: #0a84ff;
+  --series-2: #d97a00;
+  --series-3: #c264f0;
+  --series-4: #1fa347;
+  color-scheme: light dark;
+  background: var(--page);
+  color: var(--text);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --page: #f2f2f7;
+    --group: #ffffff;
+    --raised: #ffffff;
+    --fill: rgb(118 118 128 / 12%);
+    --solid: #e5e5ea;
+    --chosen: #ffffff;
+    --line: #dcdce0;
+    --text: #000000;
+    --quiet: #6c6c70;
+    --faint: #aeaeb2;
+    --accent: #007aff;
+    --danger: #ff3b30;
+    --on: #34c759;
+    --series-1: #007aff;
+    --series-2: #c96a00;
+    --series-3: #af52de;
+    --series-4: #1a8f3c;
+  }
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #000000;
-}
-
-.back {
-  background: #1c1c1e;
-  border-radius: 999px;
-  color: #0a84ff;
-  font-size: 15px;
-  padding: 10px 16px;
-  position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  top: max(12px, env(safe-area-inset-top));
-  z-index: 100;
-}
-
-.back:focus-visible {
-  outline: 2px solid #0a84ff;
-  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

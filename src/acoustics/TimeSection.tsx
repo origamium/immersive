@@ -10,12 +10,13 @@ import {
 import { speakerName } from "./defaults";
 import { reflections } from "./metrics";
 import type { AnalysisResult } from "./types";
-import { Fact, fixed, Group, Segments } from "./ui";
+import { Fact, fixed, Group, Segments, useLight } from "./ui";
 
 const milliseconds = (s: number, digits = 1) => `${fixed(s * 1000, digits)} ms`;
 
 export function TimeSection({ result }: { result: AnalysisResult }) {
-  const { delaySeconds, polarity, context } = result;
+  const { delaySeconds, polarity, context } = result,
+    louder = useLight() ? "濃い" : "明るい";
   return (
     <>
       {(delaySeconds !== null || polarity) && (
@@ -38,7 +39,7 @@ export function TimeSection({ result }: { result: AnalysisResult }) {
         <Group title="スペクトログラム">
           <SpectrogramChart
             data={result.spectrogram}
-            note="横軸は直接音からの時間 [ms]。明るいほど大きい音です。"
+            note={`横軸は直接音からの時間 [ms]。${louder}ほど大きい音です。`}
           />
         </Group>
       )}

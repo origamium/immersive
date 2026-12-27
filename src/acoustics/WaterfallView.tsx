@@ -1,17 +1,18 @@
-import { Html, OrbitControls } from "@react-three/drei";
+import { OrbitControls } from "@react-three/drei";
 import { Canvas, type ThreeEvent, useThree } from "@react-three/fiber";
-import { type ReactNode, useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import {
   BufferGeometry,
   Color,
   DoubleSide,
   Float32BufferAttribute,
   Vector3,
-  type Vector3Tuple,
 } from "three";
 import { waterfallTop } from "./analysis";
-import { decibels, ramp } from "./Charts";
+import { decibels, useRamp } from "./Charts";
+import { StageLabel } from "./StageLabel";
 import type { AnalysisResult } from "./types";
+import { useLight } from "./ui";
 
 const MIN_HZ = 20,
   MAX_HZ = 300,
@@ -20,28 +21,8 @@ const WIDTH = 2.6,
   HEIGHT = 1.4,
   DEPTH = 2;
 const CENTRE = new Vector3(-0.1, 0.35, 0);
-const shades = ramp.map((c) => new Color(c));
 const xOf = (hz: number) =>
   (Math.log(hz / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ) - 0.5) * WIDTH;
-
-function Label({
-  position,
-  children,
-}: {
-  position: Vector3Tuple;
-  children: ReactNode;
-}) {
-  return (
-    <Html
-      position={position}
-      center
-      zIndexRange={[1, 0]}
-      style={{ pointerEvents: "none" }}
-    >
-      <span className="axis-label">{children}</span>
-    </Html>
-  );
-}
 
 /** Keeps the whole plot in view on a narrow phone as well as on a wide screen. */
 function Fit() {
@@ -78,7 +59,10 @@ export default function WaterfallView({
   );
   const columns = Math.min(...rows.map((r) => r.length));
   const end = slices.at(-1)?.seconds || 1;
+  const ramp = useRamp(),
+    ink = useLight() ? "#000000" : "#ffffff";
   const { surface, ridges, loudest } = useMemo(() => {
+    const shades = ramp.map((c) => new Color(c));
     const position: number[] = [],
       color: number[] = [],
       faces: number[] = [],
@@ -125,7 +109,7 @@ export default function WaterfallView({
       .setAttribute("position", points)
       .setIndex(lines);
     return { surface, ridges, loudest };
-  }, [rows, columns, slices, end, top]);
+  }, [rows, columns, slices, end, top, ramp]);
   const [picked, setPicked] = useState<{ row: number; column: number }>();
   const spot =
     picked && rows[picked.row]?.[picked.column] && picked.column < columns
@@ -170,10 +154,10 @@ export default function WaterfallView({
             />
           </mesh>
           <lineSegments geometry={ridges}>
-            <lineBasicMaterial color="#ffffff" transparent opacity={0.3} />
+            <lineBasicMaterial color={ink} transparent opacity={0.3} />
           </lineSegments>
           <gridHelper
-            args={[1, 1, "#48484a", "#48484a"]}
+            args={[1, 1, "#8e8e93", "#8e8e93"]}
             scale={[WIDTH, 1, DEPTH]}
           />
           <mesh
@@ -186,30 +170,30 @@ export default function WaterfallView({
             ]}
           >
             <sphereGeometry args={[0.035, 16, 16]} />
-            <meshBasicMaterial color="#ffffff" />
+            <meshBasicMaterial color={ink} />
           </mesh>
           {[20, 30, 50, 100, 200, 300].map((hz) => (
-            <Label key={hz} position={[xOf(hz), 0, front + 0.16]}>
+            <StageLabel key={hz} position={[xOf(hz), 0, front + 0.16]}>
               {hz}
               {hz === 100 && " Hz"}
-            </Label>
+            </StageLabel>
           ))}
           {[0, end / 2, end].map((t) => (
-            <Label
+            <StageLabel
               key={t}
               position={[side + 0.2, 0, (t / end - 0.5) * DEPTH * 0.9]}
             >
               {(t * 1000).toFixed(0)}
               {t === end / 2 && " ms"}
-            </Label>
+            </StageLabel>
           ))}
           {[0, 20, 40].map((down) => (
-            <Label
+            <StageLabel
               key={down}
               position={[-side - 0.2, (1 - down / RANGE_DB) * HEIGHT, front]}
             >
               {down ? `−${down}` : "0 dB"}
-            </Label>
+            </StageLabel>
           ))}
           <OrbitControls
             makeDefault

@@ -7,12 +7,15 @@ import {
 } from "react";
 import type { Spectrogram } from "./metrics";
 import type { ResponsePoint } from "./types";
-import { fixed, useWidth } from "./ui";
+import { fixed, useLight, useWidth } from "./ui";
 
-/** Checked for contrast on the group background and for colour vision deficiencies, in this order. */
-export const seriesColors = ["#0a84ff", "#d97a00", "#c264f0", "#1fa347"];
-/** From quiet to loud. */
-export const ramp = ["#10243c", "#0a84ff", "#d9ecff"];
+const seriesColors = [1, 2, 3, 4].map((n) => `var(--series-${n})`);
+/** From quiet to loud, away from the background. */
+const ramps = {
+  dark: ["#10243c", "#0a84ff", "#d9ecff"],
+  light: ["#dcebff", "#2f86ee", "#08244d"],
+};
+export const useRamp = () => ramps[useLight() ? "light" : "dark"];
 
 export interface Curve {
   name: string;
@@ -100,7 +103,7 @@ export function LineChart({
   let hue = 0;
   const drawn = curves.map((c) => ({
     ...c,
-    color: c.quiet ? "#98989f" : seriesColors[hue++ % seriesColors.length],
+    color: c.quiet ? "var(--quiet)" : seriesColors[hue++ % seriesColors.length],
   }));
   const path = ({ points, bars }: Curve) => {
     if (bars) {
@@ -330,10 +333,7 @@ export function ResponseChart({
   );
 }
 
-const channels = ramp.map((hex) =>
-  [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16))
-);
-/** Level over time and frequency, louder is lighter. */
+/** Level over time and frequency. */
 export function SpectrogramChart({
   data,
   note,
@@ -349,7 +349,10 @@ export function SpectrogramChart({
     height = 260;
   let top = -Infinity;
   for (const level of levels) top = Math.max(top, level);
-  const RANGE = 50;
+  const RANGE = 50,
+    channels = useRamp().map((hex) =>
+      [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16))
+    );
   const draw = (canvas: HTMLCanvasElement | null) => {
     const context = canvas?.getContext("2d");
     if (!context) return;
