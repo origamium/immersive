@@ -6,6 +6,7 @@ public protocol DenonLines: AnyObject, Sendable {
     func open(onLine: @escaping @Sendable (String) -> Void, onClose: @escaping @Sendable () -> Void) async throws
     /// Read-only questions; the answers arrive as lines.
     func ask(_ queries: [String]) async
+    func send(_ command: DenonCommand) async throws
     func close()
 }
 
@@ -47,6 +48,10 @@ public final class DenonSession: DenonLines, @unchecked Sendable {
             connection.send(content: Data((query + "\r").utf8), completion: .idempotent)
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    public func send(_ command: DenonCommand) async throws {
+        connection.send(content: Data((try command.wire() + "\r").utf8), completion: .idempotent)
     }
 
     public func close() {

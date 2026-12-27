@@ -93,6 +93,10 @@ final class ControllerTests:XCTestCase {
         XCTAssertEqual(state.zones["zone1"]?.source,"BD");XCTAssertEqual(state.sources.first{$0.name=="Media Player"}?.function,"MPLAY")
         let outcome=try await controller.execute(ReceiverOperation(expectedRevision:state.revision,kind:"surround",name:"Multi Ch Stereo"))
         XCTAssertEqual(outcome.status,"succeeded");XCTAssertEqual(outcome.state?.surround,"Multi Ch Stereo")
+        XCTAssertEqual(state.signal,ReceiverSignal(format:"Dolby Atmos",carrier:"TrueHD",sampleRate:"48 kHz",channels:"7.1",soundMode:"Dolby Atmos",video:"4K24"))
+        XCTAssertEqual(state.grid("get_active_speaker")[2].map{$0?.name},["TML","SL",nil,"SR","TMR"]);XCTAssertEqual(state.grid("get_input_signal")[0].map{$0?.active},[false,true,nil,false,false])
+        try await controller.control(.source(1,"NET"));let idle=await controller.refreshLive().signal
+        XCTAssertNil(idle.format);XCTAssertNil(idle.channels);XCTAssertNil(idle.video)
     }
     func testControlPortReportsEverySettingAndChange() async throws {
         actor Box {var report=ReceiverReport();func add(_ line:String) {report.apply(line)}}
@@ -101,7 +105,7 @@ final class ControllerTests:XCTestCase {
         await lines.open(onLine:{feed.yield($0)},onClose:{})
         await lines.ask(ReceiverReport.queries+ReceiverSpeakerSetup.queries)
         try await controller.control(.setting("PSBAS 52"))
-        try await controller.control(.speakers(.crossover("ALL",100)))
+        try await controller.control(.speakers(.crossover("ALL",100)),over:lines)
         feed.finish();for await line in stream {await box.add(line)}
         let report=await box.report
         for setting in ReceiverSetting.all {XCTAssertNotNil(report[setting].flatMap(setting.wire),setting.title)}

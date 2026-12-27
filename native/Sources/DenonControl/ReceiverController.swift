@@ -135,7 +135,8 @@ public actor ReceiverController {
     }
     /// For a control under the user's finger: no journal, no exact revision and no wait for a read in progress.
     /// Only absolute values belong here, so that a lost reply cannot apply anything twice.
-    public func control(_ command:DenonCommand) async throws {
+    /// Settings go over the control port when it is open: that is where the receiver reports them.
+    public func control(_ command:DenonCommand,over lines:(any DenonLines)?=nil) async throws {
         guard !stopped else {throw DenonError.busy("AVRサービスは停止しています")}
         let emergency=command.interruptsMeasurement
         if emergency {cancelDiagnostics=true}
@@ -143,7 +144,7 @@ public actor ReceiverController {
         guard measurement == nil || emergency else {throw DenonError.busy("測定中は条件を変更できません。ミュートと電源オフは使えます")}
         if case .volume(let zone,let value)=command,let limit=current?.zones["zone\(zone)"]?.limit,value>limit {throw DenonError.invalid("AVRの音量上限を超えます")}
         if emergency,measurement != nil {measurement?.interrupted=true;measurement?.reason="停止操作により測定を中断しました"}
-        try await client.send(command)
+        if let lines,command.extended == nil {try await lines.send(command)} else {try await client.send(command)}
     }
     public func latest() -> ReceiverState? {current}
     public func preset() -> ReceiverPreset? {journal.preset}

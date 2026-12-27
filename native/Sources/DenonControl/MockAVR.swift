@@ -87,7 +87,7 @@ public actor MockAVR:DenonHTTP {
         }
     }
 
-    private func command(_ line:String) throws {
+    func command(_ line:String) throws {
         let zone=line.hasPrefix("Z2") ? 2:line.hasPrefix("Z3") ? 3:1,value=zone==1 ? line:String(line.dropFirst(2))
         defer {echo(line)}
         if line=="PWON" || (zone>1 && value=="ON") {powers[zone]=true}
@@ -138,5 +138,6 @@ public final class MockLines:DenonLines {
     public init(_ avr:MockAVR) {self.avr=avr}
     public func open(onLine:@escaping @Sendable (String)->Void,onClose:@escaping @Sendable ()->Void) async {await avr.listen(onLine)}
     public func ask(_ queries:[String]) async {for query in queries {await avr.answer(query)}}
+    public func send(_ command:DenonCommand) async throws {try await avr.command(command.wire())}
     public func close() {Task{await avr.listen(nil)}}
 }
