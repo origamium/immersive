@@ -17,60 +17,21 @@ body {
   background: #000000;
 }
 
-.product-navigation {
-  align-items: center;
-  background: rgb(28 28 30 / 92%);
-  border: 1px solid #38383a;
+.back {
+  background: #1c1c1e;
   border-radius: 999px;
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
-  display: flex;
-  gap: 0.25rem;
-  padding: 0.28rem;
+  color: #0a84ff;
+  font-size: 15px;
+  padding: 10px 16px;
   position: fixed;
-  right: max(1.25rem, env(safe-area-inset-right));
-  top: max(0.7rem, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  top: max(12px, env(safe-area-inset-top));
   z-index: 100;
 }
 
-.product-navigation a {
-  border-radius: 999px;
-  color: #98989f;
-  font-size: 0.75rem;
-  padding: 0.55rem 0.95rem;
-  text-decoration: none;
-  transition: background-color 160ms ease, color 160ms ease;
-}
-
-.product-navigation a[aria-current="page"] {
-  background: #3a3a3c;
-  color: #f2f2f7;
-}
-
-.product-navigation a:hover:not([aria-current="page"]) {
-  background: rgb(255 255 255 / 7%);
-  color: #f2f2f7;
-}
-
-.product-navigation a:focus-visible {
+.back:focus-visible {
   outline: 2px solid #0a84ff;
   outline-offset: 2px;
-}
-
-.app-loading {
-  align-items: center;
-  background: #000000;
-  color: #98989f;
-  display: flex;
-  justify-content: center;
-  min-height: 100dvh;
-}
-
-@media (max-width: 650px) {
-  .product-navigation {
-    right: max(0.85rem, env(safe-area-inset-right));
-    top: max(0.55rem, env(safe-area-inset-top));
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
