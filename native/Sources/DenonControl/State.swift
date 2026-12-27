@@ -73,11 +73,14 @@ public struct ReceiverState:Codable,Sendable {
 }
 extension DenonClient {
     public static let statusMethods=["get_all_zone_power","get_all_zone_volume","get_all_zone_mute","get_all_zone_source","get_surround_mode","get_channel_levels","get_audio_info","get_video_info","get_input_signal","get_active_speaker","get_friendly_name","get_zone_name","get_deleted_sources","get_rename_source","get_sound_mode_list","get_audyssey","get_surround_parameter","get_audio_delay","get_bass_sync","get_tone_control"]
-    public func state() async -> ReceiverState {
-        var state=ReceiverState();state.simulated=http.simulated
-        for method in Self.statusMethods {
-            do {let (root,observation)=try await read(method);state.apply(method,root);state.details[method]=observation.parameters}
-            catch {state.errors[method]=error.localizedDescription}
+    /// What changes while listening. Two short requests, unlike the full state with its slow mode list.
+    public static let liveMethods=["get_all_zone_power","get_all_zone_volume","get_all_zone_mute","get_all_zone_source","get_surround_mode","get_audio_info","get_video_info","get_input_signal","get_active_speaker"]
+    public func state(_ methods:[String]=statusMethods,updating previous:ReceiverState?=nil) async -> ReceiverState {
+        var state=previous ?? ReceiverState();state.simulated=http.simulated
+        let (replies,errors)=await read(methods)
+        for method in methods {
+            state.errors[method]=errors[method]
+            if let reply=replies[method] {state.apply(method,reply.root);state.details[method]=reply.parameters}
         }
         state.observedAt=Date();return state
     }

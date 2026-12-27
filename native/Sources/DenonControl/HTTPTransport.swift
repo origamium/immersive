@@ -57,6 +57,9 @@ public final class DenonClient:Sendable {
         } catch {
             throw DenonReplyError(observation:DenonObservation(method:method,observedAt:Date(),raw:String(decoding:data,as:UTF8.self),parameters:[:]),reason:error.localizedDescription)
         }
+        return (root,DenonObservation(method:method,observedAt:Date(),raw:String(decoding:data,as:UTF8.self),parameters:Self.parameters(root)))
+    }
+    private static func parameters(_ root:XMLNode)->[String:DenonParameter] {
         var parameters:[String:DenonParameter]=[:]
         for p in root.descendants("param") {if let key=p.attributes["name"] {parameters[key]=DenonParameter(value:p.value,control:p.attributes["control"].flatMap(Int.init))}}
         if parameters.isEmpty {
@@ -66,7 +69,32 @@ public final class DenonClient:Sendable {
             }
             for child in root.children {collect(child,child.name)}
         }
-        return (root,DenonObservation(method:method,observedAt:Date(),raw:String(decoding:data,as:UTF8.self),parameters:parameters))
+        return parameters
+    }
+    /// Several getters in as few requests as possible: up to five of one kind share a request (the receiver's limit).
+    /// A group that cannot be read as a whole is read one by one, so one bad reply does not hide the others.
+    public func read(_ methods:[String]) async -> (replies:[String:(root:XMLNode,parameters:[String:DenonParameter])],errors:[String:String]) {
+        var replies:[String:(root:XMLNode,parameters:[String:DenonParameter])]=[:],errors:[String:String]=[:],queries:[DenonQuery]=[]
+        for method in methods {do {queries.append(try DenonCatalog.shared.query(method))} catch {errors[method]=error.localizedDescription}}
+        for kind in [false,true] {
+            let same=queries.filter{$0.extended==kind}
+            for start in stride(from:0,to:same.count,by:5) {
+                let group=Array(same[start..<min(start+5,same.count)])
+                if let roots=try? await readGroup(group) {for (query,root) in zip(group,roots) {replies[query.method]=(root,Self.parameters(root))};continue}
+                for query in group {
+                    do {let (root,observation)=try await read(query.method);replies[query.method]=(root,observation.parameters)}
+                    catch {errors[query.method]=error.localizedDescription}
+                }
+            }
+        }
+        return (replies,errors)
+    }
+    /// Replies come back in request order; extended ones also carry their name.
+    private func readGroup(_ group:[DenonQuery]) async throws -> [XMLNode] {
+        let root=try XMLNode.parse(await http.request(port:8080,path:group[0].extended ? "/goform/AppCommand0300.xml":"/goform/AppCommand.xml",body:Data(queryBody(group).utf8)))
+        let commands=root.nodes("cmd")
+        guard root.name=="rx",commands.count==group.count,zip(group,commands).allSatisfy({!$1.children.isEmpty && (!$0.extended || $1.string("name")==$0.command)}) else {throw DenonError.transport("AVR returned an incomplete group")}
+        return commands.map {command in let single=XMLNode("rx");single.children=[command];return single}
     }
     public func device() async throws -> XMLNode {try XMLNode.parse(await http.request(port:8080,path:"/goform/Deviceinfo.xml",body:nil))}
     public func status(zone:Int) async throws -> XMLNode {

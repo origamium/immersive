@@ -56,8 +56,11 @@ public struct DenonCatalog:Codable,Sendable {
     public func query(_ method:String) throws -> DenonQuery {guard let q=commands.first(where:{$0.method==method}) else {throw DenonError.invalid("Unknown getter: \(method)")};return q}
 }
 public func xmlEscape(_ s:String)->String {s.replacingOccurrences(of:"&",with:"&amp;").replacingOccurrences(of:"<",with:"&lt;").replacingOccurrences(of:">",with:"&gt;").replacingOccurrences(of:"\"",with:"&quot;").replacingOccurrences(of:"'",with:"&apos;")}
-public func queryBody(_ q:DenonQuery)->String {
-    let head="<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<tx>\n"
-    if !q.extended {return head+"<cmd id=\"1\">\(xmlEscape(q.command))</cmd>\n</tx>"}
-    return head+"<cmd id=\"3\">\n<name>\(xmlEscape(q.command))</name>\n<list>\n"+q.parameters.map{"<param name=\"\(xmlEscape($0))\" />"}.joined(separator:"\n")+"\n</list>\n</cmd>\n</tx>"
+/// Queries of one kind (basic or extended) can share a request.
+public func queryBody(_ queries:DenonQuery...)->String {queryBody(queries)}
+public func queryBody(_ queries:[DenonQuery])->String {
+    "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<tx>\n"+queries.map {q in
+        if !q.extended {return "<cmd id=\"1\">\(xmlEscape(q.command))</cmd>\n"}
+        return "<cmd id=\"3\">\n<name>\(xmlEscape(q.command))</name>\n<list>\n"+q.parameters.map{"<param name=\"\(xmlEscape($0))\" />"}.joined(separator:"\n")+"\n</list>\n</cmd>\n"
+    }.joined()+"</tx>"
 }
