@@ -20,6 +20,8 @@ public final class DenonSession: DenonLines, @unchecked Sendable {
     private var onClose: (@Sendable () -> Void)?
     private var buffer = ""
     private var closed = false
+    /// When the next line may be sent.
+    private var free = ContinuousClock.now
 
     public init(host: String) throws {
         _ = try DenonHTTPTransport(host: host)
@@ -41,18 +43,31 @@ public final class DenonSession: DenonLines, @unchecked Sendable {
         }
     }
 
-    /// The protocol asks for 50 ms between commands.
     public func ask(_ queries: [String]) async {
         for query in queries where query.hasSuffix("?") && !query.contains("\r") {
+            await turn()
             if Task.isCancelled { return }
-            connection.send(content: Data((query + "\r").utf8), completion: .idempotent)
-            try? await Task.sleep(for: .milliseconds(50))
+            transmit(query)
         }
     }
 
     public func send(_ command: DenonCommand) async throws {
-        connection.send(content: Data((try command.wire() + "\r").utf8), completion: .idempotent)
+        let line = try command.wire()
+        await turn()
+        transmit(line)
     }
+
+    /// The protocol asks for 50 ms between commands, whoever sends them.
+    private func turn() async {
+        let wait = queue.sync {
+            let turn = max(free, .now)
+            free = turn + .milliseconds(50)
+            return turn - .now
+        }
+        try? await Task.sleep(for: wait)
+    }
+
+    private func transmit(_ line: String) { connection.send(content: Data((line + "\r").utf8), completion: .idempotent) }
 
     public func close() {
         queue.async { [self] in
