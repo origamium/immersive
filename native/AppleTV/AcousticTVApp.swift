@@ -127,6 +127,11 @@ import SwiftUI
         status = "受信を停止しました"
     }
 
+    /// tvOS suspends the app soon after it has left the screen, which ends every connection. Receiving goes on once it is back.
+    private var away = false
+    func leave() { if active { stop(); away = true } }
+    func comeBack() { if away { away = false; start() } }
+
     /// A new key: every iPhone has to scan the code again.
     func resetPairing() {
         do {
@@ -326,6 +331,7 @@ import SwiftUI
 struct TVView: View {
     @StateObject private var model = TVEndpoint()
     @State private var checking = DisplayCheckView.launchRequest != nil
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         HStack(alignment: .top, spacing: 60) {
@@ -352,6 +358,7 @@ struct TVView: View {
         .padding(70)
         .preferredColorScheme(.dark)
         .onDisappear { model.stop() }
+        .onChange(of: phase) { if phase == .background { model.leave() } else if phase == .active { model.comeBack() } }
         // `-receive` starts listening at launch (simulator checks without the remote).
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-receive"), !model.active { model.start() } }
         .fullScreenCover(isPresented: $checking) { DisplayCheckView { checking = false } }

@@ -472,8 +472,11 @@ private extension DenonCommand {
     @Published private(set) var found: [Found] = []
     private var browser: NWBrowser?
 
+    /// The app is back on the screen. iOS ends the search of an app that was away.
+    func resume() { if browser != nil { start() } }
+
     func start() {
-        guard browser == nil else { return }
+        browser?.cancel()
         let browser = NWBrowser(for: .bonjour(type: "_heos-audio._tcp", domain: nil), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let list = results.compactMap { result -> Found? in

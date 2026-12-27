@@ -197,15 +197,28 @@ public final class LinkServer: @unchecked Sendable {
         self.handler = handler
     }
 
-    public func start() throws {
+    public func start() throws { try queue.sync { try listen() } }
+
+    private func listen() throws {
+        listener?.cancel()
         let listener = try NWListener(using: Link.parameters(secret: pairing.secret))
         if advertise {
             listener.service = NWListener.Service(name: pairing.name, type: Link.service,
                                                   txtRecord: NWTXTRecord(["id": pairing.id, "kind": pairing.kind.rawValue]))
         }
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-        listener.stateUpdateHandler = { [weak self] state in
-            if case let .failed(error) = state { self?.onFailure?(error.localizedDescription) }
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                onConnections?(channels.count)
+            case let .failed(error):
+                onFailure?(error.localizedDescription)
+                // The network can go away for a while.
+                queue.asyncAfter(deadline: .now() + 3) { if let listener, self.listener === listener { try? self.listen() } }
+            default:
+                break
+            }
         }
         listener.start(queue: queue)
         self.listener = listener
@@ -360,25 +373,44 @@ public final class LinkBrowser: @unchecked Sendable {
 
     public init() {}
 
-    public func start() {
+    /// Starts anew if it has been started before.
+    public func start() { queue.sync { browse() } }
+
+    private func browse() {
+        browser?.cancel()
         let parameters = NWParameters()
         parameters.includePeerToPeer = true
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Link.service, domain: nil), using: parameters)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            let found = results.compactMap { result -> Found? in
-                guard case let .bonjour(txt) = result.metadata, let id = txt["id"], let kind = txt["kind"].flatMap(LinkKind.init),
-                      case let .service(name, _, _, _) = result.endpoint else { return nil }
-                return Found(id: id.lowercased(), name: name, kind: kind, endpoint: result.endpoint)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in self?.report(results) }
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                // A search that finds nothing never calls the handler above. What the last search found would stay.
+                queue.asyncAfter(deadline: .now() + 2) { if let browser, self.browser === browser { self.report(browser.browseResults) } }
+            case .failed:
+                queue.asyncAfter(deadline: .now() + 1) { if let browser, self.browser === browser { self.browse() } }
+            default:
+                break
             }
-            self?.onChange?(found)
         }
         browser.start(queue: queue)
         self.browser = browser
     }
 
+    private func report(_ results: Set<NWBrowser.Result>) {
+        onChange?(results.compactMap { result in
+            guard case let .bonjour(txt) = result.metadata, let id = txt["id"], let kind = txt["kind"].flatMap(LinkKind.init),
+                  case let .service(name, _, _, _) = result.endpoint else { return nil }
+            return Found(id: id.lowercased(), name: name, kind: kind, endpoint: result.endpoint)
+        })
+    }
+
     public func stop() {
-        browser?.cancel()
-        browser = nil
+        queue.sync {
+            browser?.cancel()
+            browser = nil
+        }
     }
 }
 

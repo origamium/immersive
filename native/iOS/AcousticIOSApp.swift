@@ -5,6 +5,7 @@ import WebKit
 @main
 struct AcousticIOSApp: App {
     @AppStorage("tab") private var tab = "acoustics"
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,7 @@ struct AcousticIOSApp: App {
                 Tab("ディスプレイ", systemImage: "tv", value: "display") { DisplayLabView() }
                 Tab("機器", systemImage: "appletvremote.gen4", value: "devices") { DevicesView() }
             }
+            .onChange(of: phase) { if phase == .active { LinkHub.shared.resumeBrowsing() } }
             .task {
                 // `-pair <uri>` pairs at launch as a scanned code would (the simulator has no camera).
                 let args = ProcessInfo.processInfo.arguments

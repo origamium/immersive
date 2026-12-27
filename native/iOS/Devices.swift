@@ -40,6 +40,9 @@ import UniformTypeIdentifiers
         browser.start()
     }
 
+    /// The app is back on the screen. iOS ends the search of an app that was away.
+    func resumeBrowsing() { if browsing { browser.start() } }
+
     func pair(uri: String) throws -> LinkPairing {
         guard let pairing = LinkPairing(uri: uri) else { throw TransportError.message("Immersive Labのペアリングコードではありません") }
         try LinkPeers.save(pairing)
@@ -192,6 +195,7 @@ struct DevicesView: View {
     /// Why the scanner cannot run: `true` when camera access is denied.
     @State private var unavailable: Bool?
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack {
@@ -232,6 +236,7 @@ struct DevicesView: View {
             .navigationTitle("機器")
             .onAppear { hub.startBrowsing(); finder.start() }
             .onDisappear { finder.stop() }
+            .onChange(of: phase) { if phase == .active { finder.resume() } }
             .sheet(isPresented: $scanning) {
                 NavigationStack {
                     ZStack {

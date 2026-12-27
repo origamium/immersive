@@ -30,6 +30,7 @@ struct ReceiverView: View {
 private struct ReceiverConnect: View {
     @ObservedObject private var avr = AvrHub.shared
     @StateObject private var finder = ReceiverFinder()
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         // Connected, the receiver still takes seconds to list its state.
@@ -47,6 +48,7 @@ private struct ReceiverConnect: View {
         }
         .onAppear { finder.start() }
         .onDisappear { finder.stop() }
+        .onChange(of: phase) { if phase == .active { finder.resume() } }
     }
 }
 
