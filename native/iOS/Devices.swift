@@ -1,7 +1,6 @@
 import AVFoundation
 import AcousticTransport
 import CryptoKit
-import DenonControl
 import DisplayCore
 import Network
 import SwiftUI
@@ -180,112 +179,12 @@ struct StimulusRecord: Codable, Identifiable, Equatable {
     }
 }
 
-// MARK: - AVR
-
-/// The receiver is controlled from the iPhone directly. Same service and paths as the Mac loopback API.
-@MainActor final class AvrHub: ObservableObject {
-    static let shared = AvrHub()
-
-    @Published var host = UserDefaults.standard.string(forKey: "avrHost") ?? ""
-    @Published var fingerprint = UserDefaults.standard.string(forKey: "avrFingerprint") ?? ""
-    @Published var trustCertificate = false
-    @Published private(set) var running = false
-    @Published private(set) var connecting = false
-    /// False while a connected AVR stops answering the poll.
-    @Published private(set) var reachable = false
-    @Published private(set) var status = ""
-    private(set) var service: ReceiverService?
-    private var poll: Task<Void, Never>?
-
-    private var receiverID: String {
-        if let id = UserDefaults.standard.string(forKey: "avrReceiverID") { return id }
-        let id = UUID().uuidString.lowercased()
-        UserDefaults.standard.set(id, forKey: "avrReceiverID")
-        return id
-    }
-
-    func inspectCertificate() {
-        Task {
-            do {
-                fingerprint = try await DenonCertificateProbe.inspect(host: host)
-                trustCertificate = false
-                status = "表示された指紋がAVR本体のものか確認してから固定してください"
-            } catch {
-                status = error.localizedDescription
-            }
-        }
-    }
-
-    func start() {
-        guard !connecting else { return }
-        let host = host.trimmingCharacters(in: .whitespaces)
-        guard !host.isEmpty else { status = "AVRのIPアドレスかホスト名を入力してください"; return }
-        connecting = true
-        status = "AVRに接続しています"
-        Task {
-            defer { connecting = false }
-            do {
-                let pinned = trustCertificate && !fingerprint.isEmpty ? fingerprint : UserDefaults.standard.string(forKey: "avrFingerprint")
-                let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                    .appendingPathComponent("Receivers/\(receiverID)", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let controller = try ReceiverController(client: DenonClient(http: DenonHTTPTransport(host: host, certificateFingerprint: pinned)),
-                                                        journalURL: directory.appendingPathComponent("journal.json"))
-                // Connected only once the AVR has actually answered.
-                _ = try await controller.read("get_friendly_name")
-                UserDefaults.standard.set(host, forKey: "avrHost")
-                if let pinned { UserDefaults.standard.set(pinned, forKey: "avrFingerprint") }
-                UserDefaults.standard.set(true, forKey: "avrRunning")
-                service = ReceiverService(controller: controller, receiverID: receiverID)
-                running = true
-                reachable = true
-                status = "AVRに接続しました。最初の通信は読み取りだけです"
-                poll = Task {
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(5))
-                        let state = await controller.refresh()
-                        let ok = state.errors.count < DenonClient.statusMethods.count
-                        guard !Task.isCancelled, ok != reachable else { continue }
-                        reachable = ok
-                        status = ok ? "AVRに再接続しました" : "AVRと通信できません。応答があるまで再試行します"
-                    }
-                }
-            } catch {
-                status = "AVRに接続できません。\(error.localizedDescription)"
-            }
-        }
-    }
-
-    /// Reconnects at launch if the user was connected when the app last ran.
-    func resume() {
-        if UserDefaults.standard.bool(forKey: "avrRunning"), !host.isEmpty { start() }
-    }
-
-    func stop() {
-        poll?.cancel()
-        poll = nil
-        if let controller = service?.controller { Task { await controller.shutdown() } }
-        service = nil
-        running = false
-        reachable = false
-        UserDefaults.standard.set(false, forKey: "avrRunning")
-        status = "AVRとの接続を止めました"
-    }
-
-    func request(method: String, path: String, body: Any?) async throws -> Any {
-        guard let service else { throw TransportError.message("iPhoneアプリの「機器」でAVRに接続してください") }
-        // The receiver list involves no AVR traffic; the Web screen reads it once.
-        guard reachable || path == "/api/receivers" else { throw TransportError.message("AVRと通信できません。電源とネットワークを確認してください") }
-        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) } ?? Data()
-        return try await service.route(method: method, uri: path, data: data)
-    }
-}
-
 // MARK: - Views
 
 struct DevicesView: View {
     @ObservedObject private var hub = LinkHub.shared
     @ObservedObject private var avr = AvrHub.shared
+    @StateObject private var finder = ReceiverFinder()
     @State private var scanning = false
     @State private var message = ""
     /// Why the scanner cannot run: `true` when camera access is denied.
@@ -306,29 +205,31 @@ struct DevicesView: View {
                     Text("Apple TV")
                 }
                 Section {
-                    TextField("AVRのIPアドレス / ホスト名", text: $avr.host)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .disabled(avr.running || avr.connecting)
-                    if !avr.running {
-                        Button("詳細診断用の証明書を取得") { avr.inspectCertificate() }
-                        if !avr.fingerprint.isEmpty {
-                            Text(avr.fingerprint).font(.caption.monospaced()).textSelection(.enabled)
-                            Toggle("このAVRの証明書として確認した", isOn: $avr.trustCertificate)
+                    if avr.running {
+                        LabeledContent(avr.state?.friendlyName ?? avr.host, value: avr.reachable ? "接続しています" : "応答がありません")
+                        Button("接続を解除", role: .destructive) { avr.stop() }
+                    } else {
+                        ForEach(finder.found) { found in Button("\(found.id)に接続") { finder.connect(found) } }
+                        LabeledContent("IPアドレス") {
+                            TextField("192.168.1.10", text: $avr.host)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .submitLabel(.join)
+                                .onSubmit { avr.start() }
                         }
                     }
-                    Button(avr.running ? "AVRとの接続を止める" : "AVRに接続") { avr.running ? avr.stop() : avr.start() }
-                        .disabled(avr.connecting)
-                    if !avr.status.isEmpty { Text(avr.status).foregroundStyle(.secondary) }
                 } header: {
-                    Text("AVR")
+                    Text("AVアンプ")
                 } footer: {
-                    Text("設定は自動で書き換えません。")
+                    Text(avr.status)
                 }
+                .disabled(avr.connecting || finder.connecting)
             }
             .navigationTitle("機器")
-            .onAppear { hub.startBrowsing() }
+            .onAppear { hub.startBrowsing(); finder.start() }
+            .onDisappear { finder.stop() }
             .sheet(isPresented: $scanning) {
                 NavigationStack {
                     ZStack {
