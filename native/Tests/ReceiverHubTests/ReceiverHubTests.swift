@@ -10,12 +10,15 @@ private struct SlowHTTP: DenonHTTP {
     }
 }
 
-/// A control port on which something gets lost.
+/// A control port on which something gets lost, and with a receiver that works through one question or command after another.
 private final class FaultyLines: DenonLines, @unchecked Sendable {
-    private let inner: MockLines
+    private let inner: MockLines, lag: Duration
     private let lock = NSLock()
-    private var ignored: String?, silent = false
-    init(_ avr: MockAVR) { inner = MockLines(avr) }
+    private var ignored: String?, silent = false, work: Task<Void, Never>?
+    init(_ avr: MockAVR, lag: Duration = .milliseconds(10)) { inner = MockLines(avr); self.lag = lag }
+    private func queue(_ step: @escaping @Sendable () async -> Void) {
+        lock.withLock { let before = work, lag = lag; work = Task { await before?.value; try? await Task.sleep(for: lag); await step() } }
+    }
     /// The receiver neither takes nor answers what starts like this.
     func ignore(_ prefix: String?) { lock.withLock { ignored = prefix } }
     /// Nothing that the receiver says arrives.
@@ -24,8 +27,15 @@ private final class FaultyLines: DenonLines, @unchecked Sendable {
     func open(onLine: @escaping @Sendable (String) -> Void, onClose: @escaping @Sendable () -> Void) async throws {
         await inner.open(onLine: { [self] line in if !lock.withLock({ silent }) { onLine(line) } }, onClose: onClose)
     }
-    func ask(_ queries: [String]) async { for query in queries where !ignores(query) { await inner.ask([query]) } }
-    func send(_ command: DenonCommand) async throws { if !ignores(try command.wire()) { try await inner.send(command) } }
+    func ask(_ queries: [String]) async {
+        for query in queries where !ignores(query) {
+            // Questions arrive faster than they are answered.
+            try? await Task.sleep(for: lag / 2)
+            if Task.isCancelled { return }
+            queue { [inner] in await inner.ask([query]) }
+        }
+    }
+    func send(_ command: DenonCommand) async throws { if !ignores(try command.wire()) { queue { [inner] in try? await inner.send(command) } } }
     func close() { inner.close() }
 }
 
@@ -46,11 +56,15 @@ private final class FaultyLines: DenonLines, @unchecked Sendable {
     private func setting(_ title: String) throws -> ReceiverSetting { try XCTUnwrap(ReceiverSetting.all.first { $0.title == title }) }
     private var levels: [String: Double] { hub.report.speakers.levels }
 
+    private func connect(_ lines: FaultyLines) async throws {
+        hub.connect(lines: { lines }) { [avr] in SlowHTTP(avr: avr) }
+        try await wait { hub.state != nil }
+    }
+
     /// An amplifier screen is open and has read everything.
     override func setUp() async throws {
         UserDefaults.standard.removeObject(forKey: "avrSpeakerBackups")
-        hub.connect(lines: { [lines] in lines }) { [avr] in SlowHTTP(avr: avr) }
-        try await wait { hub.state != nil }
+        try await connect(lines)
         hub.watching = true
         try await wait { hub.settingsRead }
     }
@@ -105,6 +119,31 @@ private final class FaultyLines: DenonLines, @unchecked Sendable {
         hub.send(.source(1, "CD"))
         try await wait { hub.report[cinema] == nil }
         XCTAssertEqual(hub.token(equalizer), "OFF")
+    }
+
+    func testWaitsForAReceiverThatAnswersLate() async throws {
+        hub.stop()
+        // An AVC-A110 needs 5.3 s for all questions.
+        try await connect(FaultyLines(avr, lag: .milliseconds(120)))
+        let equalizer = try setting("ダイナミックEQ")
+        try await wait { hub.report[equalizer] == "ON" }
+        XCTAssertFalse(hub.settingsRead)
+        hub.set(equalizer, "OFF")
+        try await wait(10) { hub.settingsRead }
+        XCTAssertEqual(hub.token(equalizer), "OFF")
+        XCTAssertNil(hub.failure)
+        XCTAssertEqual(ReceiverSetting.all.filter { hub.report[$0] == nil }.map(\.title), [])
+    }
+
+    func testMeasurementReadsAndWritesWithoutTheScreen() async throws {
+        hub.watching = false
+        let setup = try await hub.setup()
+        XCTAssertEqual((setup["speakers"] as? [String: [String: Double]])?["SW"], ["distance": 3, "level": 0])
+        XCTAssertEqual((setup["settings"] as? [String: String])?["ダイナミックEQ"], "オン")
+        try await hub.applySetup(distances: ["SW": 3.4], levels: ["SW": -1.5])
+        XCTAssertEqual(hub.report.speakers.distances["SW"], 340)
+        XCTAssertEqual(levels["SW"], -1.5)
+        XCTAssertEqual(hub.earlierSpeakers.count, 1)
     }
 
     func testAsksAgainAfterAnotherInput() async throws {

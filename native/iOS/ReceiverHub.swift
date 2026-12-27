@@ -261,32 +261,49 @@ import SwiftUI
 
     private func closeSession() {
         asking?.cancel()
+        asking = nil
         lines?.close()
         lines = nil
         session = .closed
         chosen = [:]
     }
 
+    /// Reads everything the control port reports. nil once that is done.
     private var asking: Task<Void, Never>?
-    /// The receiver has had the time to answer for every setting that the present input and mode have.
+    /// The receiver has answered for every setting that the present input and mode have.
     @Published private(set) var settingsRead = false
+    /// When the receiver last said something.
+    private var heard = ContinuousClock.now
 
-    /// Asks for everything the control port reports, and forgets the settings that stay without an answer.
-    func askSettings() {
-        guard session == .open, let lines else { return }
+    /// Asks for everything, and forgets the settings that stay without an answer.
+    func askSettings(restart: Bool = true) {
+        guard session == .open, restart || asking == nil, let lines else { return }
         asking?.cancel()
         report.startRound()
         asking = Task {
-            await lines.ask(ReceiverSpeakerSetup.queries + ReceiverReport.queries)
-            try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, self.lines === lines else { return }
+            await lines.ask(ReceiverReport.queries + ReceiverSpeakerSetup.queries)
+            await settled()
+            guard !Task.isCancelled else { return }
             report.endRound()
             settingsRead = true
+            asking = nil
+        }
+    }
+
+    /// Returns once `done`, or when the receiver has nothing more to say. An AVC-A110 answers one question within 0.2 s, but all of them
+    /// only after 5 s and not in their order. Meanwhile it is never silent for more than 0.2 s.
+    private func settled(after least: Duration = .seconds(1), until done: () -> Bool = { false }) async {
+        let start = ContinuousClock.now
+        while !Task.isCancelled, !done(), ContinuousClock.now - start < .seconds(20) {
+            if ContinuousClock.now - start > least, ContinuousClock.now - heard > .seconds(1) { return }
+            try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
     private func dropped(_ closed: any DenonLines) {
         guard lines === closed else { return }
+        asking?.cancel()
+        asking = nil
         lines = nil
         session = .opening
         Task {
@@ -297,6 +314,7 @@ import SwiftUI
 
     private func receive(_ line: String, from source: any DenonLines) {
         guard lines === source else { return }
+        heard = .now
         // A reply comes as many lines; the screen needs to know once.
         if received.isEmpty {
             Task {
@@ -327,7 +345,8 @@ import SwiftUI
                 try? await Task.sleep(for: .milliseconds(500))
                 guard chosen[setting.id] == token else { return }
                 await lines.ask([setting.query])
-                try? await Task.sleep(for: .milliseconds(700))
+                // Switching takes some settings a moment.
+                await settled(after: .seconds(3)) { report[setting] == token || chosen[setting.id] != token }
                 guard chosen[setting.id] == token else { return }
                 // Any other value is progress: the sleep timer already counts down.
                 if session == .open, before != token, report[setting] == before { failure = "「\(setting.title)」は、いまの入力やサウンドモードでは変更できません。" }
@@ -384,7 +403,7 @@ import SwiftUI
         }
         try await Task.sleep(for: .milliseconds(400))
         await lines.ask(Array(Set(changes.map(\.query))))
-        for _ in 0..<30 where !report.speakers.changes(to: target).isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        await settled(after: .seconds(3)) { report.speakers.changes(to: target).isEmpty }
         guard report.speakers.changes(to: target).isEmpty else { throw DenonError.transport("一部のスピーカー設定をAVアンプが受け付けませんでした。") }
     }
 
@@ -405,32 +424,24 @@ import SwiftUI
         return values.compactMapValues { $0 }
     }
 
-    /// Runs `body` with the control port open and the speaker setup read.
-    private func withSetup<T>(_ body: () async throws -> T) async throws -> T {
+    /// Runs `body` with the control port open and everything read. While the port is open, the receiver reports changes by itself.
+    private func withSetup<T>(again: Bool = false, _ body: () async throws -> T) async throws -> T {
         guard running else { throw DenonError.transport("AVアンプに接続していません") }
         holders += 1
         // A search for the best distance writes again and again; the port stays open in between.
-        defer { Task { try? await Task.sleep(for: .seconds(5)); holders -= 1 } }
+        defer { Task { try? await Task.sleep(for: .seconds(10)); holders -= 1 } }
         if case .failed = session { openSession() }
         for _ in 0..<50 where session == .opening { try await Task.sleep(for: .milliseconds(100)) }
-        guard session == .open, let lines else {
-            if case .failed(let reason) = session { throw DenonError.transport(reason) }
-            throw DenonError.transport("AVアンプの設定を読めません")
-        }
-        await lines.ask(ReceiverSpeakerSetup.queries)
-        // The receiver answers one question after another; it is done once nothing has come for a while.
-        var quiet = 0
-        for _ in 0..<100 where quiet < 8 {
-            try await Task.sleep(for: .milliseconds(100))
-            quiet = received.isEmpty && !report.speakers.levels.isEmpty ? quiet + 1 : 0
-        }
-        guard !report.speakers.levels.isEmpty else { throw DenonError.transport("AVアンプの設定を読めません") }
+        if again { askSettings(restart: false) }
+        while let asking { await asking.value }
+        if case .failed(let reason) = session { throw DenonError.transport(reason) }
+        guard session == .open, !report.speakers.levels.isEmpty else { throw DenonError.transport("AVアンプの設定を読めません") }
         return try await body()
     }
 
     /// Distance [m], level [dB] and crossover [Hz] per loudspeaker, and every other setting in words.
     func setup() async throws -> [String: Any] {
-        try await withSetup {
+        try await withSetup(again: true) {
             let setup = report.speakers, unit = setup.distanceInFeet ? 0.3048 : 1
             let speakers = setup.installed.flatMap(\.channels).map { channel -> (String, [String: Double]) in
                 let values = ["distance": setup.distances[channel].map { Double($0) / 100 * unit }, "level": setup.levels[channel], "crossover": setup.crossover(of: channel).map(Double.init)]

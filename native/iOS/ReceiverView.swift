@@ -306,7 +306,7 @@ private struct ControlPortContent<Content: View>: View {
                 }
             }
             // A receiver that is starting up does not answer yet.
-            .task { while (try? await Task.sleep(for: .seconds(5))) != nil { avr.askSettings() } }
+            .task { while (try? await Task.sleep(for: .seconds(5))) != nil { avr.askSettings(restart: false) } }
         }
     }
 }
@@ -325,7 +325,6 @@ private struct ReceiverSettingsView: View {
             }
         }
         .navigationTitle(title)
-        .onAppear { avr.askSettings() }
     }
 }
 
