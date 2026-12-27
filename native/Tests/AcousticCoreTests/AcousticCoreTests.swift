@@ -89,6 +89,10 @@ final class AcousticCoreTests: XCTestCase {
                 XCTAssertLessThanOrEqual(error, file.format != .dolbyAtmos ? 1.3e-7 : expected[channel] == nil ? 1e-5 : 1e-4, "\(file.speaker) \(file.format) \(channel)")
             }
         }
+        // Two seconds of silence, then the schedule that the analysis expects.
+        let schedule = try Stimulus(sweep), own = try StimulusFile(speaker: "FL", format: .multiCh, sweep: sweep).samples()["FL"]!
+        XCTAssertEqual(own.count, schedule.samples.count + 192_000)
+        XCTAssertEqual(Array(own[96_000..<own.count - 96_000]), schedule.samples.map(Float.init))
         XCTAssertThrowsError(try StimulusFile(speaker: "TFL", format: .multiCh).samples())
         XCTAssertThrowsError(try StimulusFile(speaker: "LFE", format: .dolbyAtmos).samples())
     }

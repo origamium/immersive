@@ -36,7 +36,7 @@ public struct StimulusFile: Sendable {
     }
 
     public enum Signal: String, Sendable {
-        /// Timing markers around one exponential sweep.
+        /// Timing markers around one exponential sweep, with silence before and after it.
         case sweep
         /// Pink noise between the sweep's limits at `amplitudeDBFS` RMS, made to be repeated without a seam.
         case noise
@@ -63,13 +63,15 @@ public struct StimulusFile: Sendable {
         // Apple's spatial format low-passes and shifts the LFE channel.
         guard format != .dolbyAtmos || speaker != "LFE" else { throw AcousticError.invalid("LFEはマルチチャンネルPCMで測ります") }
         if signal == .noise { return [speaker: try pinkNoise()] }
-        let parts = try Stimulus(sweep)
-        if reference == speaker { return [speaker: parts.samples.map(Float.init)] }
-        var swept = [Float](repeating: 0, count: parts.samples.count), markers = swept
-        for (i, value) in parts.sweep.enumerated() { swept[parts.sweepStart + i] = Float(value) }
-        for start in [parts.firstMarker, parts.lastMarker] { for (i, value) in parts.marker.enumerated() { markers[start + i] = Float(value) } }
-        return [speaker: swept, reference: markers]
+        let parts = try Stimulus(sweep), lead = Int(Self.silence * sweep.sampleRate)
+        var swept = [Float](repeating: 0, count: parts.samples.count + 2 * lead), markers = swept
+        for (i, value) in parts.sweep.enumerated() { swept[lead + parts.sweepStart + i] = Float(value) }
+        for start in [parts.firstMarker, parts.lastMarker] { for (i, value) in parts.marker.enumerated() { markers[lead + start + i] = Float(value) } }
+        return reference == speaker ? [speaker: zip(swept, markers).map(+)] : [speaker: swept, reference: markers]
     }
+
+    /// Seconds around the sweep. A receiver mutes for a moment while it takes on a new format, and goes back to idle when the file ends.
+    public static let silence = 2.0
 
     /// The noise repeats after this many samples, so a spectrum over one period does not fluctuate.
     public static let noisePeriod = 32_768
