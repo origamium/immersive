@@ -26,12 +26,17 @@ function impulseResponse(modes: [hz: number, gain: number, t60: number][]) {
   }
   return wav;
 }
+const tab = (page: Page, name: string) =>
+  page
+    .getByRole("navigation", { name: "画面" })
+    .getByRole("button", { name, exact: true })
+    .click();
 const importIR = async (page: Page, name: string, buffer: Buffer) => {
-  await page.getByRole("button", { name: /測定$/ }).first().click();
+  await tab(page, "測定");
   await page
-    .getByLabel("インパルス応答 WAV")
+    .getByLabel("インパルス応答（WAV）")
     .setInputFiles({ name, mimeType: "audio/wav", buffer });
-  await expect(page.getByLabel("解析する測定")).toContainText(name);
+  await expect(page.getByLabel("測定", { exact: true })).toContainText(name);
 };
 
 test("shows the bass decay in 3D and compares two placements on one scale", async ({
@@ -61,6 +66,7 @@ test("shows the bass decay in 3D and compares two placements on one scale", asyn
       [120, 0.0008, 0.4],
     ])
   );
+  await page.getByRole("button", { name: "減衰", exact: true }).click();
   const view = page.getByRole("img", { name: /低域の減衰の3D表示/ });
   await expect(view).toHaveAttribute("aria-label", /最大は4[23] Hz/);
   await expect(view.locator("canvas")).toBeVisible();
@@ -75,15 +81,20 @@ test("shows the bass decay in 3D and compares two placements on one scale", asyn
   await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.6);
   await expect(readout).not.toHaveText(/ 0 ms · 0\.0 dB$/);
 
-  await page.getByRole("button", { name: /比較・履歴$/ }).click();
-  await page.getByLabel("変更後").selectOption({ label: "after.wav" });
+  await tab(page, "履歴");
+  await page
+    .getByLabel("変更前", { exact: true })
+    .selectOption({ label: "before.wav" });
+  await page
+    .getByLabel("変更後", { exact: true })
+    .selectOption({ label: "after.wav" });
   const both = page.getByRole("img", { name: /^変更[前後]の3D表示/ });
   await expect(both).toHaveCount(2);
   const levels = page
     .locator("figure", { has: both })
     .locator("figcaption strong");
   await expect(levels.nth(0)).toHaveText(/ 0\.0 dB$/);
-  await expect(levels.nth(1)).toHaveText(/ -\d+\.\d dB$/);
+  await expect(levels.nth(1)).toHaveText(/ −\d+\.\d dB$/);
   await both.first().scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);
   await page.screenshot({ path: testInfo.outputPath("compare.png") });
