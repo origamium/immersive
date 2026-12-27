@@ -121,6 +121,17 @@ private final class FaultyLines: DenonLines, @unchecked Sendable {
         XCTAssertEqual(hub.token(equalizer), "OFF")
     }
 
+    func testReadsAgainWhatAChangeMayHaveChanged() async throws {
+        let equalizer = try setting("ダイナミックEQ"), offset = try setting("リファレンスレベルオフセット")
+        lines.silence(true)
+        try await avr.command("PSREFLEV 10")
+        try await Task.sleep(for: .milliseconds(100))
+        lines.silence(false)
+        XCTAssertNotEqual(hub.report[offset], "10")
+        hub.set(equalizer, "OFF")
+        try await wait { hub.report[offset] == "10" }
+    }
+
     func testKeepsSettingsWhileTheReceiverStartsUp() async throws {
         let known = ReceiverSetting.all.filter { hub.report[$0] != nil }.count
         lines.silence(true)

@@ -294,6 +294,9 @@ import SwiftUI
         }
     }
 
+    /// Asks for what one screen shows. The receiver may not say by itself what else a change has changed.
+    func ask(_ queries: [String]) async { if session == .open { await lines?.ask(Array(Set(queries))) } }
+
     /// Returns once `done`, or when the receiver has nothing more to say. An AVC-A110 answers one question within 0.2 s, but all of them
     /// only after 5 s and not in their order. Meanwhile it is never silent for more than 0.2 s.
     private func settled(after least: Duration = .seconds(1), until done: () -> Bool = { false }) async {
@@ -348,7 +351,7 @@ import SwiftUI
                 try await controller.control(.setting(line), over: lines)
                 try? await Task.sleep(for: .milliseconds(500))
                 guard chosen[setting.id] == token else { return }
-                await lines.ask([setting.query])
+                await ask(setting.group.queries)
                 // Switching takes some settings a moment.
                 await settled(after: .seconds(3)) { report[setting] == token || chosen[setting.id] != token }
                 guard chosen[setting.id] == token else { return }

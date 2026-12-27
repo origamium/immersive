@@ -325,6 +325,7 @@ private struct ReceiverSettingsView: View {
             }
         }
         .navigationTitle(title)
+        .task { await avr.ask(group.queries) }
     }
 }
 
@@ -420,6 +421,7 @@ private struct SpeakerSetupView: View {
             .disabled(avr.writingSpeakers)
         }
         .navigationTitle("スピーカーの構成")
+        .task { await avr.ask(ReceiverSpeakerSetup.queries) }
         .toolbar { if avr.writingSpeakers { ProgressView() } }
     }
 }

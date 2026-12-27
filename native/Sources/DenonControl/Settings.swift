@@ -2,7 +2,10 @@ import Foundation
 
 /// One receiver setting on the control protocol. The text that sets it is the text that reports it ("PSBAS 52"), so one entry describes both.
 public struct ReceiverSetting: Identifiable, Sendable {
-    public enum Group: CaseIterable, Sendable { case sound, audyssey, surround, subwoofer, video, system }
+    public enum Group: CaseIterable, Sendable {
+        case sound, audyssey, surround, subwoofer, video, system
+        public var queries: [String] { ReceiverSetting.all.filter { $0.group == self }.map(\.query) }
+    }
     public struct Choice: Identifiable, Hashable, Sendable {
         public let token: String
         public let title: String
