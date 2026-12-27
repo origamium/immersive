@@ -64,13 +64,13 @@ import WebKit
         case "mic.stop":
             Microphone.shared.stop()
             return true
-        case "avr.available":
-            return AvrHub.shared.reachable
-        case "avr.request":
-            guard let method = body["method"] as? String, ["GET", "POST"].contains(method), let path = body["path"] as? String else {
-                throw TransportError.message("不正なAVR操作です")
-            }
-            return try await AvrHub.shared.request(method: method, path: path, body: body["body"])
+        case "avr.playing":
+            return await AvrHub.shared.playing() ?? NSNull()
+        case "avr.setup":
+            return try await AvrHub.shared.setup()
+        case "avr.apply":
+            try await AvrHub.shared.applySetup(distances: body["distances"] as? [String: Double] ?? [:], levels: body["levels"] as? [String: Double] ?? [:])
+            return true
         default:
             throw TransportError.message("未対応の操作です: \(op)")
         }

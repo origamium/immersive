@@ -3,7 +3,7 @@ import DenonControl
 import Network
 import SwiftUI
 
-/// The receiver is controlled from the iPhone directly. Same service and paths as the Mac loopback API.
+/// The receiver is controlled from the iPhone directly.
 @MainActor final class AvrHub: ObservableObject {
     static let shared = AvrHub()
 
@@ -19,7 +19,7 @@ import SwiftUI
     @Published private(set) var measuring = false
     /// An operation the receiver did not take.
     @Published var failure: String?
-    private(set) var service: ReceiverService?
+    private(set) var controller: ReceiverController?
     private var openLines: (() throws -> any DenonLines)?
     private var poll: Task<Void, Never>?
     private var nudging: Task<Void, Never>?
@@ -30,6 +30,8 @@ import SwiftUI
         UserDefaults.standard.set(id, forKey: "avrReceiverID")
         return id
     }
+
+    func notice(_ text: String) { status = text }
 
     func start() {
         let host = host.trimmingCharacters(in: .whitespaces)
@@ -62,13 +64,13 @@ import SwiftUI
                     .appendingPathComponent("Receivers/\(receiverID)", isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let controller = try ReceiverController(client: DenonClient(http: http), journalURL: directory.appendingPathComponent("journal.json"))
-                service = ReceiverService(controller: controller, receiverID: receiverID)
+                self.controller = controller
                 openLines = lines
                 running = true
                 reachable = true
                 status = ""
                 poll = Task { await watch(controller) }
-                if watching { openSession() }
+                if holders > 0 { openSession() }
             } catch {
                 status = "AVRに接続できません。\(error.localizedDescription)"
             }
@@ -85,8 +87,8 @@ import SwiftUI
         poll = nil
         nudging?.cancel()
         closeSession()
-        if let controller = service?.controller { Task { await controller.shutdown() } }
-        service = nil
+        if let controller { Task { await controller.shutdown() } }
+        controller = nil
         openLines = nil
         state = nil
         report = ReceiverReport()
@@ -94,14 +96,6 @@ import SwiftUI
         reachable = false
         UserDefaults.standard.set(false, forKey: "avrRunning")
         status = ""
-    }
-
-    func request(method: String, path: String, body: Any?) async throws -> Any {
-        guard let service else { throw TransportError.message("iPhoneアプリの「機器」でAVRに接続してください") }
-        // The receiver list involves no AVR traffic; the Web screen reads it once.
-        guard reachable || path == "/api/receivers" else { throw TransportError.message("AVRと通信できません。電源とネットワークを確認してください") }
-        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) } ?? Data()
-        return try await service.route(method: method, uri: path, data: data)
     }
 
     // MARK: State
@@ -122,7 +116,7 @@ import SwiftUI
         defer { if all { refreshing = false } }
         let next = all ? await controller.refresh() : await controller.refreshLive()
         let active = await controller.measurementStatus() != nil
-        guard !Task.isCancelled, service?.controller === controller else { return }
+        guard !Task.isCancelled, self.controller === controller else { return }
         if active != measuring { measuring = active }
         let answers = DenonClient.liveMethods.contains { next.errors[$0] == nil }
         if answers != reachable {
@@ -137,7 +131,7 @@ import SwiftUI
 
     /// Reads again right away, once, however many changes arrive together.
     private func nudge(all: Bool = false) {
-        guard let controller = service?.controller else { return }
+        guard let controller else { return }
         nudging?.cancel()
         nudging = Task {
             try? await Task.sleep(for: .milliseconds(150))
@@ -149,7 +143,7 @@ import SwiftUI
     // MARK: Operations
 
     func send(_ command: DenonCommand) {
-        guard let controller = service?.controller else { return }
+        guard let controller else { return }
         Task {
             do {
                 try await controller.control(command)
@@ -169,7 +163,7 @@ import SwiftUI
 
     /// Follows a slider: at most one command is on its way, and the last value always arrives.
     func setVolume(_ value: Double, zone: Int = 1) {
-        guard let controller = service?.controller, value != volume(zone) else { return }
+        guard let controller, value != volume(zone) else { return }
         wantedVolumes[zone] = value
         guard sendingVolumes.insert(zone).inserted else { return }
         Task {
@@ -196,11 +190,17 @@ import SwiftUI
     private var lines: (any DenonLines)?
     private var received: [String] = []
 
-    /// The control port takes one client, so it is held only while the amplifier screen is on.
+    /// The control port takes one client, so it is held only while a screen or a measurement needs it.
+    private var holders = 0 {
+        didSet { if holders > 0, oldValue == 0 { openSession() } else if holders == 0 { closeSession() } }
+    }
+
+    /// The amplifier screen is on.
     var watching = false {
         didSet {
             guard watching != oldValue else { return }
-            if watching { openSession(); nudge() } else { closeSession() }
+            holders += watching ? 1 : -1
+            if watching { nudge() }
         }
     }
 
@@ -244,7 +244,7 @@ import SwiftUI
         session = .opening
         Task {
             try? await Task.sleep(for: .seconds(3))
-            if watching { openSession() }
+            if holders > 0 { openSession() }
         }
     }
 
@@ -268,7 +268,7 @@ import SwiftUI
 
     /// Shows the value at once and corrects it if the receiver reports another.
     func set(_ setting: ReceiverSetting, _ token: String) {
-        guard let controller = service?.controller, let lines, let line = setting.wire(token) else { return }
+        guard let controller, let lines, let line = setting.wire(token) else { return }
         let before = report[setting].map { setting.key + $0 }
         report.apply(line)
         asked[setting.id] = token
@@ -304,31 +304,87 @@ import SwiftUI
     @Published private(set) var writingSpeakers = false
 
     func change(_ changes: [ReceiverSpeakerSetup.Change]) {
-        guard let controller = service?.controller, let lines, !writingSpeakers, !changes.isEmpty else { return }
+        Task { do { try await write(changes) } catch { failure = error.localizedDescription } }
+    }
+
+    private func write(_ changes: [ReceiverSpeakerSetup.Change]) async throws {
+        guard let controller, let lines, !changes.isEmpty else { return }
+        guard !writingSpeakers else { throw DenonError.busy("スピーカーの構成を書き込んでいる途中です") }
         if speakerBackup == nil { speakerBackup = SpeakerBackup(date: Date(), setup: report.speakers) }
         writingSpeakers = true
-        Task {
-            defer { writingSpeakers = false }
-            do {
-                var target = report.speakers
-                for change in changes {
-                    _ = target.apply(try change.wire())
-                    try await controller.control(.speakers(change), over: lines)
-                    try await Task.sleep(for: .milliseconds(120))
-                }
-                try await Task.sleep(for: .milliseconds(400))
-                await lines.ask(Array(Set(changes.map(\.query))))
-                try await Task.sleep(for: .milliseconds(1500))
-                if !report.speakers.changes(to: target).isEmpty { failure = "一部のスピーカー設定をAVアンプが受け付けませんでした。" }
-            } catch {
-                failure = error.localizedDescription
-            }
+        defer {
+            writingSpeakers = false
             if let backup = speakerBackup, report.speakers.changes(to: backup.setup).isEmpty { speakerBackup = nil }
         }
+        var target = report.speakers
+        for change in changes {
+            _ = target.apply(try change.wire())
+            try await controller.control(.speakers(change), over: lines)
+            try await Task.sleep(for: .milliseconds(120))
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        await lines.ask(Array(Set(changes.map(\.query))))
+        try await Task.sleep(for: .milliseconds(1500))
+        guard report.speakers.changes(to: target).isEmpty else { throw DenonError.transport("一部のスピーカー設定をAVアンプが受け付けませんでした。") }
     }
 
     func restoreSpeakers() {
         if let speakerBackup { change(report.speakers.changes(to: speakerBackup.setup)) }
+    }
+
+    // MARK: Measurement
+
+    /// What the receiver is doing right now. nil without a receiver.
+    func playing() async -> [String: Any]? {
+        guard reachable, let controller else { return nil }
+        let state = await controller.refreshLive(), zone = state.zones["zone1"], signal = state.signal
+        let active = state.grid("get_active_speaker").joined().compactMap { $0 }.filter(\.active).map(\.name)
+        let values: [String: Any?] = ["on": zone?.power == "ON", "muted": zone?.muted == true, "volume": zone?.volume, "source": zone?.source, "soundMode": signal.soundMode,
+                                      "format": signal.format, "carrier": signal.carrier, "sampleRate": signal.sampleRate, "channels": signal.channels, "speakers": active]
+        return values.compactMapValues { $0 }
+    }
+
+    /// Runs `body` with the control port open and the speaker setup read.
+    private func withSetup<T>(_ body: () async throws -> T) async throws -> T {
+        guard running else { throw DenonError.transport("AVアンプに接続していません") }
+        holders += 1
+        defer { holders -= 1 }
+        for _ in 0..<50 where session == .opening { try await Task.sleep(for: .milliseconds(100)) }
+        guard session == .open, let lines else {
+            if case .failed(let reason) = session { throw DenonError.transport(reason) }
+            throw DenonError.transport("AVアンプの設定を読めません")
+        }
+        await lines.ask(ReceiverSpeakerSetup.queries)
+        // The receiver answers one question after another; it is done once nothing has come for a while.
+        var quiet = 0
+        for _ in 0..<100 where quiet < 8 {
+            try await Task.sleep(for: .milliseconds(100))
+            quiet = received.isEmpty && !report.speakers.levels.isEmpty ? quiet + 1 : 0
+        }
+        guard !report.speakers.levels.isEmpty else { throw DenonError.transport("AVアンプの設定を読めません") }
+        return try await body()
+    }
+
+    /// Distance [m], level [dB] and crossover [Hz] per loudspeaker, and every other setting in words.
+    func setup() async throws -> [String: Any] {
+        try await withSetup {
+            let setup = report.speakers, unit = setup.distanceInFeet ? 0.3048 : 1
+            let speakers = setup.installed.flatMap(\.channels).map { channel -> (String, [String: Double]) in
+                let values = ["distance": setup.distances[channel].map { Double($0) / 100 * unit }, "level": setup.levels[channel], "crossover": setup.crossover(of: channel).map(Double.init)]
+                return (channel, values.compactMapValues { $0 })
+            }
+            let settings = ReceiverSetting.all.compactMap { setting in report[setting].flatMap { setting.text($0) }.map { (setting.title, $0) } }
+            return ["speakers": Dictionary(uniqueKeysWithValues: speakers), "settings": Dictionary(settings) { $1 }]
+        }
+    }
+
+    /// Writes distances [m] and levels [dB] in the steps the receiver takes. The setup before the first change stays available under 「スピーカーの構成」.
+    func applySetup(distances: [String: Double], levels: [String: Double]) async throws {
+        try await withSetup {
+            let unit = report.speakers.distanceInFeet ? 0.3048 : 1
+            try await write(distances.sorted { $0.key < $1.key }.map { .distance($0.key, Int(($0.value / unit * 100).rounded())) }
+                + levels.sorted { $0.key < $1.key }.map { .level($0.key, ($0.value * 2).rounded() / 2) })
+        }
     }
 }
 
@@ -380,7 +436,7 @@ private extension DenonCommand {
             defer { connecting = false }
             let hub = AvrHub.shared
             guard let address = await Self.address(of: found.endpoint) else {
-                hub.failure = "\(found.id)のアドレスがわかりません。「機器」でIPアドレスを入力してください。"
+                hub.notice("\(found.id)のアドレスがわかりません。「機器」でIPアドレスを入力してください。")
                 return
             }
             hub.host = address

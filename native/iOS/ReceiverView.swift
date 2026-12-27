@@ -113,7 +113,7 @@ private struct ReceiverHome: View {
             }
         }
         .task {
-            guard quickSelect.isEmpty, let names = try? await avr.service?.controller.client.read("get_quick_select").0 else { return }
+            guard quickSelect.isEmpty, let names = try? await avr.controller?.client.read("get_quick_select").0 else { return }
             quickSelect = (1...4).map { number in
                 let name = names.string("cmd/Name\(number)"), source = names.string("cmd/Source\(number)")
                 return source.isEmpty ? name : "\(name)（\(source)）"
