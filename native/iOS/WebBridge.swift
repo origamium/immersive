@@ -55,6 +55,15 @@ import WebKit
             guard let id = body["id"] as? String, let endpoint = body["endpoint"] as? String else { throw TransportError.message("素材と再生先を指定してください") }
             try await hub.push(id, to: endpoint)
             return true
+        case "mic.inputs":
+            return try await Microphone.shared.inputs()
+        case "mic.start":
+            return try await Microphone.shared.start(input: body["input"] as? String ?? "", channel: body["channel"] as? Int ?? 1)
+        case "mic.read":
+            return try Microphone.shared.read()
+        case "mic.stop":
+            Microphone.shared.stop()
+            return true
         case "avr.available":
             return AvrHub.shared.reachable
         case "avr.request":
