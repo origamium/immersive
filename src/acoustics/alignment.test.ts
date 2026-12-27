@@ -19,6 +19,8 @@ function result(
     title: "",
     context: {
       ...initialContext(),
+      microphone: "",
+      microphoneProfile: "measurement",
       speakerId,
       receiver: {
         setup: {
@@ -76,6 +78,55 @@ describe("speaker alignment", () => {
     expect(sub).toMatchObject({ channel: "SW", late: null, louder: -4 });
     expect(sub.distance).toBeUndefined();
     expect(sub.level).toBe(12);
+  });
+
+  it("does not judge a subwoofer with a vocal microphone that has no calibration", () => {
+    const results = [result("FL", -20, 0), result("LFE", -14, null, null)];
+    for (const r of results) r.context.microphoneProfile = "sm58";
+    expect(alignment(results)[1]).toMatchObject({
+      louder: null,
+      level: undefined,
+    });
+    for (const r of results)
+      r.context.calibration = {
+        name: "",
+        sha256: "",
+        orientation: "0",
+        points: [],
+      };
+    expect(alignment(results)[1].louder).toBe(-4);
+  });
+
+  it("takes a volume that was turned within the run into account", () => {
+    const results = [
+      result("FL", -20, 0),
+      result("C", -30, 0),
+      result("SL", -30, 0),
+    ];
+    const volume = (r: AnalysisResult, volume: number) =>
+      Object.assign(r.context.receiver ?? {}, {
+        playing: { on: true, muted: false, speakers: [], volume },
+      });
+    volume(results[0], -20);
+    volume(results[1], -30);
+    // Nobody knows the volume of the third sweep.
+    expect(alignment(results).map((r) => r.louder)).toEqual([null, null, null]);
+    volume(results[2], -20);
+    expect(alignment(results).map((r) => r.louder)).toEqual([0, 0, -10]);
+  });
+
+  it("never compares with the subwoofer", () => {
+    const sub = result("LFE", -14, null, null);
+    expect(
+      alignment([sub, result("SL", -20, 0), result("SR", -21, 0)]).map(
+        ({ speaker, louder }) => [speaker, louder]
+      )
+    ).toEqual([
+      ["SL", 0],
+      ["LFE", -4],
+      ["SR", -1],
+    ]);
+    expect(alignment([sub])).toEqual([]);
   });
 
   it("suggests nothing for height signals that six loudspeakers share", () => {

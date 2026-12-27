@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { type AlignmentRow, alignment } from "./alignment";
 import { decibels, LineChart } from "./Charts";
 import { speakerName } from "./defaults";
-import { groupResults, inputOf, type Lab, playerOf } from "./lab";
+import { groupResults, inputOf, type Lab, nameOf, playerOf } from "./lab";
 import { DeviceRows } from "./MeasurePanel";
 import { isSM58 } from "./microphones";
 import { hasNative } from "./native";
@@ -58,7 +58,11 @@ const changed = (row: AlignmentRow) => ({
 function Speakers({ lab }: { lab: Lab }) {
   const runs = useMemo(
       () =>
-        groupResults(lab.results.filter((r) => r.source === "sweep")).filter(
+        groupResults(
+          lab.results.filter(
+            (r) => r.source === "sweep" && r.quality.level !== "invalid"
+          )
+        ).filter(
           (g) => new Set(g.results.map((r) => r.context.speakerId)).size > 1
         ),
       [lab.results]
@@ -68,8 +72,9 @@ function Speakers({ lab }: { lab: Lab }) {
     vocal = !!run && isSM58(run.results[0].context);
   const rows = useMemo(() => (run ? alignment(run.results) : []), [run]);
   const [distances, setDistances] = useState(true),
+    [chosen, setLevels] = useState<boolean>(),
     // A vocal microphone hears loudspeakers beside and behind it more softly.
-    [levels, setLevels] = useState(!vocal),
+    levels = chosen ?? !vocal,
     [asking, setAsking] = useState(false),
     [written, setWritten] = useState(false),
     [writing, write] = useWriting(lab);
@@ -107,6 +112,11 @@ function Speakers({ lab }: { lab: Lab }) {
   ]).size;
   const known = rows.some((r) => r.current),
     inverted = rows.filter((r) => r.inverted);
+  // What spoke against a sweep speaks against its values here too.
+  const doubts = new Map<string, string[]>();
+  for (const r of run.results)
+    for (const note of r.context.receiver?.notes ?? [])
+      doubts.set(note, [...(doubts.get(note) ?? []), nameOf(r)]);
   const arrow = (now: number, next: number | undefined, digits: number) => (
     <>
       {fixed(now, digits)}
@@ -132,6 +142,7 @@ function Speakers({ lab }: { lab: Lab }) {
           options={runs.map((r) => [r.key, r.title] as const)}
           onChange={(next) => {
             setKey(next);
+            setLevels(undefined);
             setWritten(false);
           }}
         />
@@ -217,9 +228,17 @@ function Speakers({ lab }: { lab: Lab }) {
           は、基準と逆向きに動き始めています。スピーカーケーブルの＋と−を確かめてください。
         </p>
       )}
-      {vocal && known && (
+      {[...doubts].map(([note, names]) => (
+        <p className="note" key={note}>
+          {names.join("・")}: {note}。
+        </p>
+      ))}
+      {vocal && (
         <p className="note">
           SM58は向きで感度が変わるので、レベルの差は目安です。
+          {!run.results[0].context.calibration &&
+            rows.some((r) => r.speaker === "LFE") &&
+            "100 Hzより下も小さく録れるので、SWのレベルは比べません。"}
         </p>
       )}
       {written && (
