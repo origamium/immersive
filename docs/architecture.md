@@ -30,7 +30,7 @@
 4. `mic.read`: 録音は150 msごとに画面へ渡し、IndexedDBに書く。
 5. `stop`の後、次のスピーカーを鳴らしている間に、前の録音をWeb Workerで解析する。
 
-「調整」の書き込みは`avr.apply`。1つ書くたびに読み返して確かめ、最初の書き込みの前の値を`speakerBackup`に残す。アンプの設定（`avr.setup`）は測定ごとに結果へ記録する。
+「調整」の書き込みは`avr.apply`。まとめて書いてから読み返して確かめ、書く前の構成を新しい8つまで残す。アンプの設定（`avr.setup`）は測り始めに一度読み、それぞれの結果へ記録する。
 
 `mic.*`は1つだけ開ける。iOSの測定モード（`AVAudioSession.Mode.measurement`）で、選んだ入力の1チャンネルを渡す。途切れ、着信、マイクの変更、アプリを離れた時は録音を中断し、理由を返す。
 
@@ -43,18 +43,18 @@
 - バックアップのZIPは、結果・録音（選んだ場合）・記録・環境音とハッシュの一覧。以前の版が書き出したZIPも復元できる。
 - 結果（`AnalysisResult`）は`localCaptureId`で録音を参照する。サーバーへ同期していた頃の録音（状態`uploaded`）も、端末内のデータから解析し直せる。
 - 復元の前に全ハッシュを確認する。同じIDは上書きしない。iPhoneを失うとデータも失うので、ZIPを定期的に書き出す。画面が作った`blob:`のファイルは共有シートに渡す。
-- 画面の外で保管するもの: 追加した信号ファイル（`Application Support/Stimuli`）、テスト信号の作り置き（キャッシュ）、Display Labの結果（`Application Support/DisplayLab`、バックアップ対象外）、ペアリングの鍵（Keychain、この端末のみ）、AVRの接続先と証明書の指紋（UserDefaults）。
+- 画面の外で保管するもの: 追加した信号ファイル（`Application Support/Stimuli`）、テスト信号の作り置き（キャッシュ）、Display Labの結果（`Application Support/DisplayLab`、バックアップ対象外）、ペアリングの鍵（Keychain、この端末のみ）、AVアンプの接続先と変更前のスピーカーの構成（UserDefaults）。
 
 ## 権限
 
 - Apple TVを操作できるのは、TVの画面のQRを読み取ったiPhoneだけ。
-- AVアンプは、iPhoneアプリ（「機器」で接続）またはMac（ループバック、トークン認証）から操作する。詳細な設定に使うTLSの証明書は、利用者が指紋を確認してから固定する。
+- AVアンプは、iPhoneアプリ（「機器」で接続）またはMac（ループバック、トークン認証）から操作する。Macの診断に使うTLSの証明書は、利用者が指紋を確認してから固定する。
 - iPhoneアプリは、ローカルネットワーク、マイク、カメラの許可を使う時だけ求める。マイクは録音を始める時に求める。
 
 ## 検証の範囲
 
 - `pnpm test`: 応答、歪み、到達差、極性、明瞭さ、反射、群遅延、ライブの解析、距離の探索、測定の手順、保存と復元。
 - `pnpm test:e2e`: ChromiumとWebKitで、画面から測定・解析・調整を通す。`tests/e2e/phone.ts`が、寸法の分かっている部屋・Apple TV・アンプの代わりをする。
-- `pnpm native:test`: テスト信号、FFT、IR、アンプの通信、Display Lab、事前共有鍵TLSでの往復と別の鍵の拒否。
+- `pnpm native:test`: テスト信号、FFT、IR、アンプの通信と画面の動き、Display Lab、事前共有鍵TLSでの往復と別の鍵の拒否。
 
 仮想の部屋とシミュレーターは、実機の音の正しさやDolby Atmosの出力を保証しない。
