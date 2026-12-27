@@ -1,8 +1,13 @@
 import { InputSession } from "./capture";
 import { fractionalBands, NOISE_PERIOD, powerSpectrum, Tape } from "./live";
 import { messageOf, pause } from "./measurement";
-import { makeSignal, play } from "./playback";
-import { applyReceiverSetup, receiverSetup } from "./receiver";
+import { makeSignal, type Playback, play } from "./playback";
+import {
+  applyReceiverSetup,
+  assertAudible,
+  receiverPlaying,
+  receiverSetup,
+} from "./receiver";
 
 export interface TuningPoint {
   /** Metres. */
@@ -26,12 +31,15 @@ export async function tuneSubwoofer(options: {
   input: string;
   channel: number;
   speaker: string;
+  /** Level of the other test signals. */
+  amplitudeDBFS: number;
   signal: AbortSignal;
   onStart(info: { crossover: number; current: number; total: number }): void;
   onPoint(point: TuningPoint): void;
 }): Promise<{ best: TuningPoint; before: number }> {
-  const { signal } = options,
-    setup = await receiverSetup(),
+  const { signal } = options;
+  assertAudible(await receiverPlaying());
+  const setup = await receiverSetup(),
     before = setup.speakers.SW?.distance;
   if (before === undefined)
     throw new Error("AVアンプからサブウーファーの距離を読めませんでした");
@@ -48,7 +56,12 @@ export async function tuneSubwoofer(options: {
     speaker: options.speaker,
     format: "multiCh",
     signal: "noise",
-    sweep: { startHz: crossover / 2, endHz: crossover * 2, amplitudeDBFS: -26 },
+    sweep: {
+      startHz: crossover / 2,
+      endHz: crossover * 2,
+      // All of it is bass, so it stays below the loudest that the other signals can be.
+      amplitudeDBFS: Math.min(-26, options.amplitudeDBFS),
+    },
   });
   let fault: string | undefined;
   const tape = new Tape(NOISE_PERIOD * 2),
@@ -59,18 +72,34 @@ export async function tuneSubwoofer(options: {
       }
     );
   const { sampleRate } = await session.start(options.input, options.channel);
-  let playback: Awaited<ReturnType<typeof play>> | undefined,
+  let playback: Playback | undefined,
     changed = false;
+  /** Level around the crossover over two periods that begin now. */
+  const hear = async () => {
+    await pause(300, signal);
+    tape.filled = 0;
+    for (;;) {
+      await pause(100, signal);
+      const problem = fault ?? playback?.failure;
+      if (problem) throw new Error(problem);
+      const samples = tape.latest(NOISE_PERIOD * 2);
+      if (samples) return levelAround(samples, sampleRate, crossover);
+    }
+  };
   try {
+    const silence = await hear();
     playback = await play(
       options.endpoint,
       asset,
       "サブウーファーの距離合わせ",
       { signal, loop: true }
     );
-    const problem = () => fault ?? playback?.failure;
     // The receiver mutes for a moment while it takes on the new signal.
     await pause(3000, signal);
+    if ((await hear()) < silence + 10)
+      throw new Error(
+        "テスト音がマイクに届いていません。AVアンプの音量と、マイクの入力端子を確かめてください"
+      );
     const points: TuningPoint[] = [];
     const listen = async (wanted: number) => {
       const distance = Math.round(wanted * 100) / 100;
@@ -78,20 +107,7 @@ export async function tuneSubwoofer(options: {
       signal.throwIfAborted();
       changed = true;
       await applyReceiverSetup({ distances: { SW: distance } });
-      // Two periods that began after the change.
-      await pause(300, signal);
-      tape.filled = 0;
-      let samples: Float32Array | null = null;
-      while (!samples) {
-        await pause(100, signal);
-        const reason = problem();
-        if (reason) throw new Error(reason);
-        samples = tape.latest(NOISE_PERIOD * 2);
-      }
-      const point = {
-        distance,
-        db: levelAround(samples, sampleRate, crossover),
-      };
+      const point = { distance, db: await hear() };
       points.push(point);
       options.onPoint(point);
     };
@@ -99,12 +115,19 @@ export async function tuneSubwoofer(options: {
     const first = coarse(before).filter(possible);
     options.onStart({ crossover, current: before, total: first.length + 6 });
     for (const d of first) await listen(d);
+    // One loudspeaker alone reads the same at every distance, within a fraction of a decibel.
+    if (best().db - Math.min(...points.map((p) => p.db)) < 2)
+      throw new Error(
+        `距離を変えても音の大きさが変わりませんでした。サブウーファーが鳴っていることと、AVアンプで${options.speaker}の大きさが「小」になっていることを確かめてください`
+      );
     for (const d of fine(best().distance)) await listen(d);
     const chosen = best();
     await applyReceiverSetup({ distances: { SW: chosen.distance } });
     changed = false;
     return { best: chosen, before };
   } catch (error) {
+    // Writing takes seconds, in which the noise would go on.
+    await playback?.stop();
     if (changed)
       await applyReceiverSetup({ distances: { SW: before } }).catch((e) => {
         throw new Error(

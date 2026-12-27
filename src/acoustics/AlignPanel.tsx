@@ -259,6 +259,7 @@ function Subwoofer({ lab }: { lab: Lab }) {
         input: input?.id ?? "",
         channel,
         speaker,
+        amplitudeDBFS: lab.context.profile.amplitudeDBFS,
         signal,
         onStart: ({ crossover, current, total }) =>
           lab.tuning.set({
