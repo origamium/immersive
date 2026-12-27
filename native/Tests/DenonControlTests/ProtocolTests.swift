@@ -56,6 +56,7 @@ final class ProtocolTests:XCTestCase {
         var report=ReceiverReport()
         for line in ["PSTONE CTRL OFF","PSDIL ON","PSDIL 485","PSCINEMA EQ.OFF","VSMONIAUTO","SLP028","SSVCTZMALIM 070","SSVCTZMAPON 30","SSINFAISFOR 3/4/.1","SSINFSIGHDR I --- ","SSINFSIGHDR O HDR10","SSSPCSBK 2SP","SSSPCSBK SMA","SSSPCFRO LAR","SSSPCSWF 1SP","SSCFR ALL","SSCFRALL 090","SSCFRSBK 080","SSCFR END","SSSDESTP 02M","SSSDESBL 0253","SSSDESB 0250","SSSDE END","SSLEVSBL 485","SSLEV END","MV455","PSXYZ ON"] {report.apply(line)}
         XCTAssertEqual(report[setting("PSTONE CTRL ")],"OFF");XCTAssertEqual(report[setting("SLP")],"028");XCTAssertEqual(report[setting("SSVCTZMALIM ")],"070")
+        XCTAssertEqual(ReceiverSetting.all.filter{$0.key=="PSDIL "}.map{s in report[s].flatMap{s.text($0)}},["オン","-1.5 dB"])
         XCTAssertEqual(ReceiverSetting.all.filter{$0.key=="PSDIL "}.map{report[$0]},["ON","485"]);report.apply("PSDIL OFF");XCTAssertEqual(ReceiverSetting.all.filter{$0.key=="PSDIL "}.map{report[$0]},["OFF","485"])
         XCTAssertEqual(report.inputFormat,"3/4/.1");XCTAssertEqual(report.inputHDR,"");XCTAssertEqual(report.outputHDR,"HDR10")
         XCTAssertFalse(report.apply("MV455"));report.apply("SSINFAISFOR  / /.0");XCTAssertEqual(report.inputFormat,"")

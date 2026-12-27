@@ -60,6 +60,15 @@ public struct ReceiverSetting: Identifiable, Sendable {
         }
     }
 
+    /// The value in words.
+    public func text(_ token: String) -> String? {
+        switch kind {
+        case .toggle: return token == "ON" ? "オン" : token == "OFF" ? "オフ" : nil
+        case .choice(let choices): return choices.first { $0.token == token }?.title
+        case .level(_, _, let unit, _): return number(token).map { "\($0.formatted()) \(unit)".trimmingCharacters(in: .whitespaces) }
+        }
+    }
+
     private static func choices(_ pairs: KeyValuePairs<String, String>) -> Kind { .choice(pairs.map { Choice(token: $0.key, title: $0.value) }) }
 
     /// Value lists follow the receiver's own capability file and Denon's control protocol documents.
