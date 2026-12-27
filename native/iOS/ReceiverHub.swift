@@ -432,8 +432,8 @@ import SwiftUI
     private func withSetup<T>(again: Bool = false, _ body: () async throws -> T) async throws -> T {
         guard running else { throw DenonError.transport("AVアンプに接続していません") }
         holders += 1
-        // A search for the best distance writes again and again; the port stays open in between.
-        defer { Task { try? await Task.sleep(for: .seconds(10)); holders -= 1 } }
+        // A search for the best distance reads, listens and writes in turns; the port stays open in between.
+        defer { Task { try? await Task.sleep(for: .seconds(30)); holders -= 1 } }
         if case .failed = session { openSession() }
         for _ in 0..<50 where session == .opening { try await Task.sleep(for: .milliseconds(100)) }
         if again { askSettings(restart: false) }
