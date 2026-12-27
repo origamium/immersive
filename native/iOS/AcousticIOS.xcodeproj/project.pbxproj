@@ -26,7 +26,7 @@
 		};
 		A10000000000000000000003 /* Main group */ = {
 			isa = PBXGroup;
-			children = (A10000000000000000000006, A10000000000000000000018, A1000000000000000000001A, A1000000000000000000001C, A1000000000000000000001E, A10000000000000000000007, A10000000000000000000027, A10000000000000000000004);
+			children = (A10000000000000000000006, A10000000000000000000018, A1000000000000000000001A, A1000000000000000000001C, A1000000000000000000001E, A10000000000000000000029, A1000000000000000000002B, A1000000000000000000002D, A10000000000000000000007, A10000000000000000000027, A10000000000000000000004);
 			sourceTree = "<group>";
 		};
 		A10000000000000000000004 /* Products */ = {
@@ -42,7 +42,7 @@
 			buildRules = ();
 			dependencies = ();
 			name = AcousticIOS;
-			packageProductDependencies = (A10000000000000000000021, A10000000000000000000023, A10000000000000000000025);
+			packageProductDependencies = (A10000000000000000000021, A10000000000000000000023, A10000000000000000000025, A1000000000000000000002F);
 			productName = AcousticIOS;
 			productReference = A10000000000000000000008;
 			productType = "com.apple.product-type.application";
@@ -92,6 +92,36 @@
 		A1000000000000000000001F /* WebBridge.swift in Sources */ = {
 			isa = PBXBuildFile;
 			fileRef = A1000000000000000000001E;
+		};
+		A10000000000000000000029 /* ReceiverHub.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ReceiverHub.swift;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000002A /* ReceiverHub.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A10000000000000000000029;
+		};
+		A1000000000000000000002B /* ReceiverView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ReceiverView.swift;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000002C /* ReceiverView.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1000000000000000000002B;
+		};
+		A1000000000000000000002D /* Microphone.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Microphone.swift;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000002E /* Microphone.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1000000000000000000002D;
 		};
 		A10000000000000000000027 /* dist */ = {
 			isa = PBXFileReference;
@@ -168,10 +198,10 @@
 		A10000000000000000000015 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A10000000000000000000009, A10000000000000000000019, A1000000000000000000001B, A1000000000000000000001D, A1000000000000000000001F);
+			files = (A10000000000000000000009, A10000000000000000000019, A1000000000000000000001B, A1000000000000000000001D, A1000000000000000000001F, A1000000000000000000002A, A1000000000000000000002C, A1000000000000000000002E);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A10000000000000000000016 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000022, A10000000000000000000024, A10000000000000000000026); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000016 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000022, A10000000000000000000024, A10000000000000000000026, A10000000000000000000030); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000020 /* Local package */ = { isa = XCLocalSwiftPackageReference; relativePath = ..; };
 		A10000000000000000000021 /* AcousticTransport */ = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000020; productName = AcousticTransport; };
 		A10000000000000000000022 /* AcousticTransport in Frameworks */ = { isa = PBXBuildFile; productRef = A10000000000000000000021; };
@@ -179,6 +209,8 @@
 		A10000000000000000000024 /* DisplayCore in Frameworks */ = { isa = PBXBuildFile; productRef = A10000000000000000000023; };
 		A10000000000000000000025 /* DenonControl */ = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000020; productName = DenonControl; };
 		A10000000000000000000026 /* DenonControl in Frameworks */ = { isa = PBXBuildFile; productRef = A10000000000000000000025; };
+		A1000000000000000000002F /* AcousticCore */ = { isa = XCSwiftPackageProductDependency; package = A10000000000000000000020; productName = AcousticCore; };
+		A10000000000000000000030 /* AcousticCore in Frameworks */ = { isa = PBXBuildFile; productRef = A1000000000000000000002F; };
 		A10000000000000000000017 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000028); runOnlyForDeploymentPostprocessing = 0; };
 	};
 	rootObject = A10000000000000000000001;

@@ -1,76 +1,66 @@
 @import "tailwindcss";
 
+/* The system colours of iOS, dark and light. */
 :root {
-  color-scheme: dark;
-  background: #000000;
-  color: #f2f2f7;
+  --page: #000000;
+  --group: #1c1c1e;
+  --raised: #2c2c2e;
+  --fill: #2c2c2e;
+  --solid: #48484a;
+  --chosen: #48484a;
+  --line: #38383a;
+  --text: #f2f2f7;
+  --quiet: #98989f;
+  --faint: #636366;
+  --accent: #0a84ff;
+  --danger: #ff453a;
+  --on: #30d158;
+  /* Checked for contrast on the group and for colour vision deficiencies, in this order. */
+  --series-1: #0a84ff;
+  --series-2: #d97a00;
+  --series-3: #c264f0;
+  --series-4: #1fa347;
+  color-scheme: light dark;
+  background: var(--page);
+  color: var(--text);
+  font-size: 17px;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+/* On iOS, the text size chosen in the settings of the device. */
+@supports (-webkit-touch-callout: none) {
+  :root {
+    font: -apple-system-body;
+  }
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --page: #f2f2f7;
+    --group: #ffffff;
+    --raised: #ffffff;
+    --fill: rgb(118 118 128 / 12%);
+    --solid: #e5e5ea;
+    --chosen: #ffffff;
+    --line: #dcdce0;
+    --text: #000000;
+    --quiet: #6c6c70;
+    --faint: #aeaeb2;
+    --accent: #007aff;
+    --danger: #ff3b30;
+    --on: #34c759;
+    --series-1: #007aff;
+    --series-2: #c96a00;
+    --series-3: #af52de;
+    --series-4: #1a8f3c;
+  }
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #000000;
-}
-
-.product-navigation {
-  align-items: center;
-  background: rgb(28 28 30 / 92%);
-  border: 1px solid #38383a;
-  border-radius: 999px;
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
-  display: flex;
-  gap: 0.25rem;
-  padding: 0.28rem;
-  position: fixed;
-  right: max(1.25rem, env(safe-area-inset-right));
-  top: max(0.7rem, env(safe-area-inset-top));
-  z-index: 100;
-}
-
-.product-navigation a {
-  border-radius: 999px;
-  color: #98989f;
-  font-size: 0.75rem;
-  padding: 0.55rem 0.95rem;
-  text-decoration: none;
-  transition: background-color 160ms ease, color 160ms ease;
-}
-
-.product-navigation a[aria-current="page"] {
-  background: #3a3a3c;
-  color: #f2f2f7;
-}
-
-.product-navigation a:hover:not([aria-current="page"]) {
-  background: rgb(255 255 255 / 7%);
-  color: #f2f2f7;
-}
-
-.product-navigation a:focus-visible {
-  outline: 2px solid #0a84ff;
-  outline-offset: 2px;
-}
-
-.app-loading {
-  align-items: center;
-  background: #000000;
-  color: #98989f;
-  display: flex;
-  justify-content: center;
-  min-height: 100dvh;
-}
-
-@media (max-width: 650px) {
-  .product-navigation {
-    right: max(0.85rem, env(safe-area-inset-right));
-    top: max(0.55rem, env(safe-area-inset-top));
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

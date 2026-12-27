@@ -1,29 +1,44 @@
-import { NativeAvrClient } from "../avr/client";
-import { acquireAvr } from "../avr/measurement";
-import { Recorder } from "./capture";
+import { type Level, Recorder } from "./capture";
+import { speakerName } from "./defaults";
 import { putLocal } from "./local";
 import { analyzeLocalCapture } from "./localAnalysis";
-import { linkRequest, native, type StimulusRecord } from "./native";
-import type { AnalysisResult, LocalCapture, MeasurementContext } from "./types";
+import type { StimulusRecord } from "./native";
+import {
+  formatFor,
+  makeSignal,
+  type Playback,
+  play,
+  profileFor,
+} from "./playback";
+import {
+  assertAudible,
+  describeSignal,
+  hasSignal,
+  type ReceiverPlaying,
+  receiverChanges,
+  receiverPlaying,
+  receiverSetup,
+} from "./receiver";
+import type {
+  AnalysisResult,
+  LocalCapture,
+  MeasurementContext,
+  StimulusFormat,
+} from "./types";
 
-/** The link protocol names the file by `sha256`; the stored record calls it `id`. */
-export const assetManifest = (a: StimulusRecord) => ({
-  sha256: a.id,
-  mediaProfile: a.mediaProfile,
-  context: a.context,
-  channelMappingVerified: a.channelMappingVerified,
-  validation: a.validation ?? null,
-});
+export const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 export const pause = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
+    const stopped = () => new DOMException("停止しました", "AbortError");
     if (signal.aborted) {
-      reject(new Error("測定を停止しました"));
+      reject(stopped());
       return;
     }
     const abort = () => {
       clearTimeout(timer);
-      reject(new Error("測定を停止しました"));
+      reject(stopped());
     };
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
@@ -32,183 +47,230 @@ export const pause = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", abort, { once: true });
   });
 
-/**
- * Plays verified media on a paired Apple TV over the local network and records it in this app.
- * Analysis runs here; nothing leaves the iPhone.
- */
-export async function runMeasurement(options: {
-  endpoint: string;
+export interface Step {
+  speaker: string;
+  pass: number;
+  index: number;
+  total: number;
+  text: string;
+}
+
+export interface RunOptions {
+  /** Null when another device plays the signal. */
+  endpoint: { id: string; name: string } | null;
+  /** The conditions that all loudspeakers share. */
   context: MeasurementContext;
-  inputId?: string;
-  inputChannel?: number;
-  assetId?: string;
-  validationOnly?: boolean;
+  speakers: string[];
+  format?: StimulusFormat;
+  /** The owner's own file instead of the sweeps made here. */
+  asset?: StimulusRecord;
+  input: string;
+  channel: number;
   signal: AbortSignal;
-  onState: (state: string) => void;
-  onLevel: (db: number) => void;
-  onCapture: (capture: LocalCapture) => void;
-  onResult: (result: AnalysisResult) => Promise<void>;
-}) {
-  const { endpoint, signal, onState } = options;
-  const context = structuredClone(options.context);
-  context.acquisition = { mode: "endpoint" };
-  if (context.profile.route === "apple-tv") {
-    context.profile.settings["Asset mapping"] = options.validationOnly
-      ? "trial"
-      : "verified";
-    context.profile.settings["Asset ID"] = options.assetId ?? "";
-  }
-  if (!endpoint) throw new Error("ペアリング済みの再生端末を選択してください");
-  if (context.inputGain === "未確認" || context.amplifierVolume === "未確認")
-    throw new Error("入力ゲインとアンプ音量を測定条件に記録してください");
-  let asset: StimulusRecord | undefined;
-  if (context.profile.route === "apple-tv") {
-    if (!options.assetId)
-      throw new Error("Apple TVで再生する素材を選んでください");
-    asset = (await native<StimulusRecord[]>("stimulus.list")).find(
-      (s) => s.id === options.assetId
-    );
-    if (!asset) throw new Error("素材がこのiPhoneにありません");
-    onState("Apple TVへ素材を送信中");
-    await native("stimulus.push", { id: asset.id, endpoint });
-  }
-  let interrupted: string | undefined;
+  /** Without an Apple TV: resolves once the other device has played the signal. */
+  played?: Promise<void>;
+  onStep(step: Step): void;
+  onLevel(level: Level): void;
+  onSignal(signal: ReceiverPlaying): void;
+  onResult(result: AnalysisResult): Promise<void>;
+}
+
+/** Whether a sound mode sends a channel to loudspeakers other than its own. Plain stereo folds everything into the front pair. */
+const spreads = (mode: string, speaker: string) =>
+  /dsur|dolby surround|neural|auro|virtual|multi ch stereo|matrix|arena|jazz|game|mono/i.test(
+    mode
+  ) ||
+  (/stereo/i.test(mode) && speaker !== "FL" && speaker !== "FR");
+
+/** The first timing marker comes this long after the start. The receiver has to have settled on the signal by then. */
+const MARKER_SECONDS = 3;
+
+/** One sweep from one loudspeaker, recorded. */
+async function sweep(
+  options: RunOptions,
+  speaker: string,
+  pass: number,
+  run: string,
+  say: (text: string) => void
+): Promise<{
+  capture: LocalCapture;
+  playing?: ReceiverPlaying;
+  notes: string[];
+}> {
+  const { asset, endpoint, signal } = options,
+    format = asset?.mediaProfile ?? formatFor(speaker, options.format),
+    context: MeasurementContext = {
+      ...options.context,
+      speakerId: speaker,
+      format,
+      profile: asset
+        ? { ...options.context.profile, ...sweepOf(asset) }
+        : profileFor(speaker, options.context.profile),
+      // One loudspeaker plays the markers of all files, so arrival times can be compared.
+      referenceSpeaker: asset ? asset.context.referenceSpeaker : "FL",
+      run: { id: run, pass },
+      player: endpoint?.name,
+    };
+  let fault: string | undefined, playback: Playback | undefined;
   const recorder = new Recorder(options.onLevel, (reason) => {
-    interrupted = reason;
+    fault = reason;
   });
-  let playing = false,
-    leaseTimer: ReturnType<typeof setInterval> | undefined,
-    renewal = false;
-  let capture: LocalCapture | undefined;
-  let avrGuard: Awaited<ReturnType<typeof acquireAvr>> = null;
-  let avrTimer: ReturnType<typeof setInterval> | undefined;
-  let avrRenewal: Promise<void> | undefined;
-  const halt = async () => {
-    clearInterval(leaseTimer);
-    if (playing || capture) await linkRequest(endpoint, "stop").catch(() => {});
-    playing = false;
+  const record = async () => {
+    await recorder.start(context, options.input, {
+      channel: options.channel,
+      purpose: "sweep",
+    });
   };
-  const finishAvr = async () => {
-    clearInterval(avrTimer);
-    await avrRenewal;
-    if (!avrGuard) return;
-    const observation = await avrGuard.finish();
-    avrGuard = null;
-    if (capture) capture.context.avrObservation = observation;
-    if (observation.interrupted)
-      interrupted = observation.reason ?? "AVR条件が変化しました";
-  };
+  const heard: ReceiverPlaying[] = [];
   try {
-    for (let repeat = 0; repeat < context.profile.repeats; repeat++) {
-      if (signal.aborted) throw new Error("測定を停止しました");
-      const pass = `測定 ${repeat + 1}/${context.profile.repeats}`;
-      onState(`${pass} · AVR条件を確認`);
-      avrGuard = await acquireAvr(new NativeAvrClient(), context, signal);
-      if (avrGuard)
-        avrTimer = setInterval(() => {
-          if (avrRenewal || !avrGuard || interrupted) return;
-          avrRenewal = avrGuard
-            .renew()
-            .catch((error) => {
-              interrupted =
-                error instanceof Error ? error.message : String(error);
+    if (endpoint) {
+      say("信号を準備しています");
+      const id =
+        asset?.id ??
+        (await makeSignal({
+          speaker,
+          format,
+          signal: "sweep",
+          reference: "FL",
+          sweep: context.profile,
+        }));
+      signal.throwIfAborted();
+      playback = await play(
+        endpoint.id,
+        id,
+        `${speakerName(speaker)} · スイープ`,
+        { signal, beforeStart: record }
+      );
+      say("測定しています");
+      const start = performance.now(),
+        seconds = () => (performance.now() - start) / 1000;
+      let reading = false,
+        next = 0;
+      // The file ends with two seconds of silence, enough for a late start.
+      while (seconds() < playback.duration) {
+        await pause(200, signal);
+        const problem = fault ?? playback.failure;
+        if (problem && seconds() < playback.duration - 1)
+          throw new Error(problem);
+        if (!reading && seconds() >= next) {
+          const settled = seconds() >= MARKER_SECONDS;
+          reading = true;
+          next = seconds() + 1;
+          void receiverPlaying()
+            .then((playing) => {
+              if (!playing) return;
+              options.onSignal(playing);
+              if (settled && hasSignal(playing)) heard.push(playing);
             })
+            .catch(() => {})
             .finally(() => {
-              avrRenewal = undefined;
+              reading = false;
             });
-        }, 4000);
-      onState(`${pass} · マイク準備`);
-      capture = await recorder.start(context, options.inputId, {
-        inputChannel: options.inputChannel ?? context.input?.channel ?? 1,
-        purpose: "sweep",
-        analysisOwner: "browser",
-      });
-      await putLocal("captures", capture.id, capture);
-      onState(`${pass} · 再生端末を準備`);
-      const ready = await linkRequest<{ ready?: boolean }>(
-        endpoint,
-        "prepare",
-        {
-          kind: "acoustic",
-          context: capture.context,
-          asset: asset ? assetManifest(asset) : null,
-          validationOnly: options.validationOnly ?? false,
         }
-      );
-      if (!ready.ready) throw new Error("再生端末を準備できません");
-      if (interrupted) throw new Error(interrupted);
-      // Playback must acknowledge start; preparation alone never proves emitted audio.
-      const started = await linkRequest<{ playing?: boolean }>(
-        endpoint,
-        "start"
-      );
-      if (!started.playing) throw new Error("再生開始に失敗しました");
-      playing = true;
-      let leaseError: string | undefined;
-      leaseTimer = setInterval(() => {
-        if (renewal || signal.aborted || interrupted) return;
-        renewal = true;
-        void linkRequest(endpoint, "renew")
-          .catch((error) => {
-            leaseError = error instanceof Error ? error.message : String(error);
-          })
-          .finally(() => {
-            renewal = false;
-          });
-      }, 1000);
-      onState(`${pass} · スイープ収録中`);
-      for (
-        let i = 0;
-        i < Math.ceil((context.profile.sweepSeconds + 7) * 2);
-        i++
-      ) {
-        await pause(500, signal);
-        if (interrupted || leaseError)
-          throw new Error(interrupted ?? leaseError);
+        const last = heard.at(-1);
+        // The receiver gets a few seconds more to recognise Dolby Atmos.
+        if (speaker.startsWith("T") && last && seconds() > 6 && !isAtmos(last))
+          throw new Error(
+            `高さのスピーカーへの信号がDolby Atmosで届いていません（AVアンプの表示: ${describeSignal(last)}）`
+          );
       }
-      clearInterval(leaseTimer);
-      const completed = await recorder.stop();
-      await finishAvr();
-      await halt();
-      if (completed) capture = completed;
-      if (interrupted) throw new Error(interrupted);
-      if (!completed || completed.status !== "complete")
-        throw new Error(completed?.reason ?? "録音が完了しませんでした");
-      await putLocal("captures", completed.id, completed);
-      options.onCapture(completed);
-      onState(`${pass} · この端末で解析中`);
-      const result = await analyzeLocalCapture(completed, signal, (s) =>
-        onState(`${pass} · ${s}`)
-      );
-      await options.onResult(result);
-      capture = undefined;
+    } else {
+      await record();
+      say("ほかの機器で信号を再生してください");
+      let played = false;
+      void options.played?.then(() => {
+        played = true;
+      });
+      while (!played) {
+        await pause(200, signal);
+        if (fault) throw new Error(fault);
+      }
     }
-    onState("測定完了 · 結果はこのiPhoneに保存しました");
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    await halt();
-    const partial = await recorder.stop(reason);
-    if (partial) capture = partial;
-    await finishAvr().catch(() => {});
-    // A fully recorded capture stays complete, so 「原音から再解析」 is offered, as in the browser path.
-    const cutShort = !capture || capture.status !== "complete" || !!interrupted;
-    onState(
-      signal.aborted
-        ? "停止しました。保存済みの原音は履歴に残ります。"
-        : `${cutShort ? "測定を中断しました" : "解析に失敗しました"}: ${reason}`
-    );
-    if (capture) {
-      const saved: LocalCapture = {
-        ...capture,
-        status: cutShort ? "interrupted" : capture.status,
-        reason,
-      };
-      await putLocal("captures", saved.id, saved);
-      options.onCapture(saved);
-    }
+    await recorder.stop(messageOf(error));
     throw error;
   } finally {
-    clearInterval(leaseTimer);
-    clearInterval(avrTimer);
+    await playback?.stop();
   }
+  const capture = await recorder.stop();
+  if (capture?.status !== "complete")
+    throw new Error(capture?.reason ?? "録音が完了しませんでした");
+  const [first, playing] = [heard[0], heard.at(-1)],
+    notes: string[] = [];
+  if (first && playing) {
+    const changes = receiverChanges(first, playing);
+    if (changes.length)
+      notes.push(
+        `測定中にAVアンプの状態が変わりました（${changes.join("、")}）`
+      );
+    if (spreads(playing.soundMode ?? "", speaker))
+      notes.push(
+        `サウンドモード「${playing.soundMode}」では、ほかのスピーカーも同時に鳴ることがあります`
+      );
+  } else if (format === "dolbyAtmos")
+    notes.push("Dolby Atmosで届いたかどうかは、AVアンプで確認していません");
+  return { capture, playing, notes };
+}
+
+const isAtmos = (p: ReceiverPlaying) => /atmos/i.test(p.format ?? "");
+
+const sweepOf = ({ context: { profile } }: StimulusRecord) => ({
+  sampleRate: profile.sampleRate,
+  amplitudeDBFS: profile.amplitudeDBFS,
+  sweepSeconds: profile.sweepSeconds,
+  startHz: profile.startHz,
+  endHz: profile.endHz,
+});
+
+/**
+ * Measures the loudspeakers one after another. A recording is analysed while the next sweep plays.
+ * Returns what could not be analysed; an error means that the run stopped.
+ */
+export async function runMeasurement(options: RunOptions): Promise<string[]> {
+  const run = crypto.randomUUID(),
+    // Another device is started by hand, once.
+    passes = options.endpoint ? options.context.profile.repeats : 1;
+  const steps = options.speakers.flatMap((speaker) =>
+    Array.from({ length: passes }, (_, i) => ({ speaker, pass: i + 1 }))
+  );
+  const idle = await receiverPlaying().catch(() => null);
+  assertAudible(idle);
+  // The receiver takes several seconds to list its setup. The first sweep does not wait for it.
+  const setup = idle ? receiverSetup().catch(() => undefined) : undefined;
+  const failures: string[] = [];
+  let analysing = Promise.resolve();
+  try {
+    for (const [index, { speaker, pass }] of steps.entries()) {
+      const { capture, playing, notes } = await sweep(
+        options,
+        speaker,
+        pass,
+        run,
+        (text) =>
+          options.onStep({ speaker, pass, index, total: steps.length, text })
+      );
+      analysing = analysing.then(async () => {
+        try {
+          capture.context.receiver = { playing, setup: await setup, notes };
+          await putLocal("captures", capture.id, capture);
+          // A finished recording is worth its analysis even if the run is stopped now.
+          const result = await analyzeLocalCapture(
+            capture,
+            new AbortController().signal
+          );
+          await options.onResult(result);
+        } catch (error) {
+          failures.push(`${speakerName(speaker)}: ${messageOf(error)}`);
+          // The recording stays complete, so it can be analysed again.
+          await putLocal("captures", capture.id, {
+            ...capture,
+            reason: messageOf(error),
+          });
+        }
+      });
+    }
+  } finally {
+    await analysing;
+  }
+  return failures;
 }

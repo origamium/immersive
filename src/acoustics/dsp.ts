@@ -1,3 +1,15 @@
+import { convolve, fft, fftSize, type Samples, transform } from "./fft";
+import {
+  arrival,
+  clarity,
+  distortion,
+  type EarlyResponse,
+  earlyResponse,
+  groupDelay,
+  octaveBand,
+  polarity,
+  spectrogram,
+} from "./metrics";
 import type {
   AnalysisResult,
   DecayMetric,
@@ -5,18 +17,13 @@ import type {
   ResponsePoint,
 } from "./types";
 
-export const DSP_VERSION = "browser-dsp/1.0.0";
+export const DSP_VERSION = "dsp/2.0.0";
 export interface SweepConfig {
   sampleRate: number;
   startHz: number;
   endHz: number;
   sweepSeconds: number;
   amplitudeDBFS: number;
-}
-type Samples = Float32Array | Float64Array;
-export interface Spectrum {
-  real: Float64Array;
-  imaginary: Float64Array;
 }
 
 export function validateSweep(config: SweepConfig) {
@@ -97,88 +104,6 @@ export function generateStimulus(config: SweepConfig): Float32Array {
   return output;
 }
 
-export function fftSize(length: number) {
-  let n = 1;
-  while (n < length) n *= 2;
-  return n;
-}
-
-/** Complex radix-2 FFT: forward unscaled, inverse scaled by 1/N. */
-export function transform(
-  real: Float64Array,
-  imaginary: Float64Array,
-  inverse = false
-) {
-  const n = real.length;
-  if (imaginary.length !== n || n < 1 || n & (n - 1))
-    throw new Error("Invalid FFT size");
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    while (j & bit) {
-      j ^= bit;
-      bit >>= 1;
-    }
-    j ^= bit;
-    if (i < j) {
-      const re = real[i],
-        im = imaginary[i];
-      real[i] = real[j];
-      imaginary[i] = imaginary[j];
-      real[j] = re;
-      imaginary[j] = im;
-    }
-  }
-  for (let size = 2; size <= n; size *= 2) {
-    const angle = ((inverse ? 2 : -2) * Math.PI) / size;
-    const stepR = Math.cos(angle),
-      stepI = Math.sin(angle),
-      half = size / 2;
-    for (let start = 0; start < n; start += size) {
-      let wr = 1,
-        wi = 0;
-      for (let j = 0; j < half; j++) {
-        const a = start + j,
-          b = a + half;
-        const tr = wr * real[b] - wi * imaginary[b],
-          ti = wr * imaginary[b] + wi * real[b];
-        real[b] = real[a] - tr;
-        imaginary[b] = imaginary[a] - ti;
-        real[a] += tr;
-        imaginary[a] += ti;
-        const next = wr * stepR - wi * stepI;
-        wi = wr * stepI + wi * stepR;
-        wr = next;
-      }
-    }
-  }
-  if (inverse)
-    for (let i = 0; i < n; i++) {
-      real[i] /= n;
-      imaginary[i] /= n;
-    }
-}
-
-export function fft(samples: Samples, count = samples.length): Spectrum {
-  const real = new Float64Array(fftSize(Math.max(samples.length, count))),
-    imaginary = new Float64Array(real.length);
-  real.set(samples);
-  transform(real, imaginary);
-  return { real, imaginary };
-}
-
-export function convolve(a: Samples, b: Samples): Float64Array {
-  const n = fftSize(a.length + b.length - 1),
-    x = fft(a, n),
-    y = fft(b, n);
-  for (let i = 0; i < n; i++) {
-    const re = x.real[i] * y.real[i] - x.imaginary[i] * y.imaginary[i];
-    x.imaginary[i] = x.real[i] * y.imaginary[i] + x.imaginary[i] * y.real[i];
-    x.real[i] = re;
-  }
-  transform(x.real, x.imaginary, true);
-  return x.real.subarray(0, a.length + b.length - 1);
-}
-
 export function frequencyResponse(
   ir: Samples,
   sampleRate: number,
@@ -210,35 +135,6 @@ export function frequencyResponse(
     });
   }
   return points;
-}
-
-export function bandpass(
-  samples: Samples,
-  fs: number,
-  center: number
-): Float64Array {
-  const omega = (2 * Math.PI * center) / fs,
-    alpha = Math.sin(omega) / (2 * Math.sqrt(2)),
-    a0 = 1 + alpha;
-  const b0 = alpha / a0,
-    b2 = -alpha / a0,
-    a1 = (-2 * Math.cos(omega)) / a0,
-    a2 = (1 - alpha) / a0;
-  const result = new Float64Array(samples.length);
-  let x1 = 0,
-    x2 = 0,
-    y1 = 0,
-    y2 = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const x = samples[i],
-      y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
-    x2 = x1;
-    x1 = x;
-    y2 = y1;
-    y1 = y;
-    result[i] = y;
-  }
-  return result;
 }
 
 export function decayFit(
@@ -292,15 +188,19 @@ export function decayFit(
   return rSquared >= 0.95 ? { seconds: (-60 * xx) / xy, rSquared } : null;
 }
 
-export function analyzeImpulse(ir: Samples, sampleRate: number) {
+export function analyzeImpulse(
+  ir: Samples,
+  sampleRate: number,
+  maxHz = sampleRate / 2
+) {
   let peak = 0;
   for (let i = 1; i < ir.length; i++)
     if (Math.abs(ir[i]) > Math.abs(ir[peak])) peak = i;
   const tail = ir.subarray(peak),
     decay: DecayMetric[] = [];
   for (const hz of [63, 125, 250, 500, 1000, 2000, 4000, 8000]) {
-    if (hz >= sampleRate * 0.4) continue;
-    const band = bandpass(tail, sampleRate, hz),
+    if (hz >= sampleRate * 0.4 || hz * Math.SQRT2 > maxHz) continue;
+    const band = octaveBand(tail, sampleRate, hz),
       edt = decayFit(band, sampleRate, 0, -10);
     const t20 = decayFit(band, sampleRate, -5, -25),
       t30 = decayFit(band, sampleRate, -5, -35);
@@ -318,23 +218,86 @@ export function analyzeImpulse(ir: Samples, sampleRate: number) {
     });
   }
   const waterfall: NonNullable<AnalysisResult["waterfall"]> = [];
+  // Sliding window as in REW's room waterfall: a 100 ms Hann rise up to the slice time,
+  // then 500 ms of Tukey (its last quarter falls). A sharp edge would hide weak modes.
+  const rise = Math.floor(sampleRate * 0.1),
+    hold = Math.floor(sampleRate * 0.5),
+    fall = Math.floor(hold / 4);
+  const window = Float64Array.from({ length: rise + hold }, (_, i) => {
+    const edge = Math.min(1, i / rise, (rise + hold - i) / fall);
+    return 0.5 * (1 - Math.cos(Math.PI * edge));
+  });
   for (let ms = 0; ms <= 500; ms += 25) {
     const start = peak + Math.floor((ms * sampleRate) / 1000);
     if (start >= ir.length) break;
-    const window = Float64Array.from(
-      ir.subarray(
-        start,
-        Math.min(ir.length, start + Math.floor(sampleRate * 0.5))
-      )
-    );
-    const ramp = Math.min(64, window.length);
-    if (ms > 0) for (let i = 0; i < ramp; i++) window[i] *= i / ramp;
     waterfall.push({
       seconds: ms / 1000,
-      response: frequencyResponse(window, sampleRate, 20, 1000),
+      response: frequencyResponse(
+        window.map((w, i) => w * (ir[start - rise + i] ?? 0)),
+        sampleRate,
+        20,
+        Math.min(1000, maxHz)
+      ).map(({ hz, db }) => ({ hz, db })),
     });
   }
   return { peak, decay, waterfall };
+}
+
+/** The response of only the first milliseconds after the direct sound: the loudspeaker with little of the room. A shorter window reaches less far down. */
+export function gatedResponse(
+  { start, sampleRate, impulse, peak }: EarlyResponse,
+  milliseconds: number,
+  maxHz: number,
+  calibration: ResponsePoint[] = []
+): ResponsePoint[] {
+  const direct = Math.round(-start * sampleRate),
+    kept = Math.round((milliseconds / 1000) * sampleRate),
+    samples = new Float64Array(16384);
+  for (let i = 0; i < Math.min(impulse.length, direct + kept); i++) {
+    // Rises within the first half of the lead-in and falls over the second half of the window.
+    const edge = Math.min(
+      1,
+      i / Math.max(1, direct / 2),
+      (direct + kept - i) / (kept / 2)
+    );
+    samples[i] = impulse[i] * peak * 0.5 * (1 - Math.cos(Math.PI * edge));
+  }
+  return frequencyResponse(samples, sampleRate, 1000 / milliseconds, maxHz).map(
+    ({ hz, db }) => ({ hz, db: db - (calibrationOffset(calibration, hz) ?? 0) })
+  );
+}
+
+/** Everything that an impulse response tells on its own. `zero` is the sample at time zero, and the response reaches from `minHz` to `maxHz`. */
+export function describeImpulse(
+  ir: Float64Array,
+  sampleRate: number,
+  zero: number,
+  minHz: number,
+  maxHz: number
+) {
+  const impulse: NonNullable<AnalysisResult["impulse"]> = [],
+    stride = Math.max(1, Math.floor(ir.length / 4000));
+  for (let i = 0; i < ir.length; i += stride) {
+    let peak = i;
+    for (let j = i + 1; j < Math.min(ir.length, i + stride); j++)
+      if (Math.abs(ir[j]) > Math.abs(ir[peak])) peak = j;
+    impulse.push({ seconds: (peak - zero) / sampleRate, value: ir[peak] });
+  }
+  const { decay, waterfall } = analyzeImpulse(ir, sampleRate, maxHz),
+    { bands, sti } = clarity(ir, sampleRate, maxHz),
+    // A subwoofer has no sharp direct sound to look for.
+    full = minHz < 1000 && maxHz > 7500;
+  return {
+    impulse,
+    decay,
+    waterfall,
+    polarity: full ? polarity(ir, sampleRate) : null,
+    early: full ? earlyResponse(ir, sampleRate) : undefined,
+    clarity: bands,
+    sti,
+    groupDelay: groupDelay(ir, sampleRate, zero, minHz, maxHz),
+    spectrogram: spectrogram(ir, sampleRate, zero, minHz, maxHz),
+  };
 }
 
 /** Band-limited interpolation used both for clock correction and sub-sample timing. */
@@ -377,6 +340,29 @@ function markerPosition(correlation: Float64Array, start: number, end: number) {
     else high = b;
   }
   return { peak, refined: (low + high) / 2 };
+}
+
+/** 1 inside the swept band, 0 outside: dividing by a sweep with no energy there only amplifies noise. */
+function sweptBand(hz: number, { startHz, endHz }: SweepConfig) {
+  const edge = (from: number, to: number) => {
+    const t = Math.min(1, Math.max(0, (hz - from) / (to - from)));
+    return 0.5 * (1 - Math.cos(Math.PI * t));
+  };
+  return edge(startHz * 0.7, startHz * 1.05) * edge(endHz * 1.02, endHz * 0.95);
+}
+
+/** Mean square within the swept band. */
+function bandPower(samples: Samples, config: SweepConfig) {
+  const x = fft(samples),
+    n = x.real.length;
+  let sum = 0;
+  for (
+    let i = Math.ceil((config.startHz * n) / config.sampleRate);
+    i <= (config.endHz * n) / config.sampleRate;
+    i++
+  )
+    sum += x.real[i] ** 2 + x.imaginary[i] ** 2;
+  return (2 * sum) / (n * samples.length);
 }
 
 export function recoverImpulse(
@@ -438,42 +424,64 @@ export function recoverImpulse(
   onProgress?.("時計ずれを補正し、インパルス応答を算出中…");
   for (let i = 0; i < aligned.length; i++)
     aligned[i] = sincSample(recording, start + i * ratio);
-  const n = fftSize(aligned.length + s.sweep.length),
+  // The harmonics lie less than half a sweep before the response, so only silence wraps around.
+  const n = fftSize(aligned.length + Math.floor(s.sweep.length / 2)),
     x = fft(s.sweep, n),
     y = fft(aligned, n);
   let maxPower = 0;
-  for (let i = 0; i < n; i++)
-    maxPower = Math.max(maxPower, x.real[i] ** 2 + x.imaginary[i] ** 2);
+  const sweepPower = x.real.map((re, i) => re * re + x.imaginary[i] ** 2);
+  for (const power of sweepPower) maxPower = Math.max(maxPower, power);
   for (let i = 0; i < n; i++) {
-    const power = x.real[i] ** 2 + x.imaginary[i] ** 2,
-      denominator = power + maxPower * 1e-10;
-    const re =
-      (y.real[i] * x.real[i] + y.imaginary[i] * x.imaginary[i]) / denominator;
+    const gain =
+      sweptBand((Math.min(i, n - i) * fs) / n, config) /
+      (sweepPower[i] + maxPower * 1e-10);
+    const re = (y.real[i] * x.real[i] + y.imaginary[i] * x.imaginary[i]) * gain;
     y.imaginary[i] =
-      (y.imaginary[i] * x.real[i] - y.real[i] * x.imaginary[i]) / denominator;
+      (y.imaginary[i] * x.real[i] - y.real[i] * x.imaginary[i]) * gain;
     y.real[i] = re;
   }
   transform(y.real, y.imaginary, true);
   const ir = y.real.slice(0, Math.floor(fs * 2.5) + preRoll);
-  const noiseCount = Math.min(
-    Math.floor(fs * 0.5),
-    Math.max(1, Math.floor(firstStart) - Math.floor(fs * 0.1))
+  // Just before the first marker: the OS may still be processing the input when recording starts.
+  const noiseEnd = Math.max(1, Math.floor(firstStart - fs * 0.1));
+  const noise = recording.subarray(
+    Math.max(0, noiseEnd - Math.floor(fs * 0.5)),
+    noiseEnd
   );
-  let noise = 0,
-    signal = 0;
-  for (let i = 0; i < noiseCount; i++) noise += recording[i] ** 2;
-  for (let i = preRoll; i < preRoll + s.sweep.length; i++)
-    signal += aligned[i] ** 2;
+  const signal = aligned.subarray(preRoll, preRoll + s.sweep.length);
   const snrDB =
     10 *
     Math.log10(
-      Math.max(signal / s.sweep.length, 1e-30) /
-        Math.max(noise / noiseCount, 1e-30)
+      Math.max(bandPower(signal, config), 1e-30) /
+        Math.max(bandPower(noise, config), 1e-30)
     );
-  return { ir, preRoll, driftPPM, snrDB, clippedSamples };
+  const quiet = fft(noise),
+    quietPower = quiet.real.map((re, i) => re * re + quiet.imaginary[i] ** 2);
+  /** Mean of a power spectrum within a sixth of an octave. */
+  const mean = (power: Float64Array, hz: number) => {
+    const bin = (hz * power.length) / fs,
+      from = Math.max(1, Math.round(bin / 2 ** (1 / 12))),
+      to = Math.max(from, Math.round(bin * 2 ** (1 / 12)));
+    return (
+      power.subarray(from, to + 1).reduce((a, b) => a + b) / (to - from + 1)
+    );
+  };
+  return {
+    ir,
+    preRoll,
+    driftPPM,
+    snrDB,
+    clippedSamples,
+    marker: s.marker,
+    deconvolved: y.real,
+    /** What steady background noise adds to the power spectrum of the response, per sample of it. */
+    noisePower: (hz: number) =>
+      mean(quietPower, hz) / noise.length / mean(sweepPower, hz),
+  };
 }
 
-function calibrationOffset(points: ResponsePoint[], hz: number) {
+/** What a microphone's calibration file says at one frequency, or null outside it. */
+export function calibrationOffset(points: ResponsePoint[], hz: number) {
   if (!points.length || hz < points[0].hz || hz > points[points.length - 1].hz)
     return null;
   for (let i = 0; i < points.length; i++) {
@@ -500,14 +508,10 @@ export function analyzeSweep(
   const context = structuredClone(input),
     config: SweepConfig = { ...context.profile, sampleRate };
   const dsp = recoverImpulse(samples, config, onProgress);
-  onProgress?.("周波数応答・帯域減衰・ウォーターフォールを計算中…");
-  const { decay, waterfall } = analyzeImpulse(dsp.ir, sampleRate);
-  const response = frequencyResponse(
-    dsp.ir,
-    sampleRate,
-    config.startHz * 1.05,
-    config.endHz * 0.95
-  );
+  onProgress?.("応答を計算しています");
+  const low = config.startHz * 1.05,
+    high = config.endHz * 0.95,
+    response = frequencyResponse(dsp.ir, sampleRate, low, high);
   const reasons: string[] = [],
     calibration = context.calibration;
   let covered = true;
@@ -518,25 +522,12 @@ export function analyzeSweep(
       else point.db -= offset;
     }
     if (!covered) reasons.push("校正ファイルの周波数範囲外を含みます");
-  } else reasons.push("周波数校正なし: 相対評価");
-  if (context.microphoneProfile === "sm58")
-    reasons.push(
-      "SHURE SM58: 指向性と周波数特性の影響を含む相対評価。50 Hz未満は特に不確かです。"
-    );
-  if (calibration?.orientation === "other")
-    reasons.push("校正ファイルとマイクの方向を未確認");
-  if (Object.values(context.processing).some((v) => v !== false))
-    reasons.push(
-      "入力のAGC・ノイズ抑制・エコー除去が停止していることを確認できません"
-    );
-  reasons.push(
-    "ブラウザーの設定値だけでは機器内の音声処理の停止を保証できません。",
-    "同じスピーカーの音響マーカーを時間原点とします。絶対遅延・チャンネル間位相の比較には使用しません。",
-    "周波数応答は伝達ゲインです。絶対SPLではありません。"
-  );
-  if (dsp.clippedSamples) reasons.push("クリッピングあり");
-  if (dsp.snrDB < 30) reasons.push("SNR 30 dB未満");
-  context.timingVerified = false;
+    if (calibration.orientation === "other")
+      reasons.push("校正ファイルとマイクの向きが合っているか未確認です");
+  } else reasons.push("マイクの周波数特性を補正していません");
+  if (dsp.clippedSamples) reasons.push("録音が音割れしています");
+  if (dsp.snrDB < 30)
+    reasons.push("周囲の雑音に対して音量が足りません（SN比30 dB未満）");
   for (const point of response)
     if (point.phase !== undefined)
       point.phase =
@@ -545,26 +536,14 @@ export function analyzeSweep(
           360) %
           360) -
         180;
-  const impulse: NonNullable<AnalysisResult["impulse"]> = [],
-    stride = Math.max(1, Math.floor(dsp.ir.length / 4000));
-  for (let i = 0; i < dsp.ir.length; i += stride) {
-    let peak = i;
-    for (let j = i + 1; j < Math.min(dsp.ir.length, i + stride); j++)
-      if (Math.abs(dsp.ir[j]) > Math.abs(dsp.ir[peak])) peak = j;
-    impulse.push({
-      seconds: (peak - dsp.preRoll) / sampleRate,
-      value: dsp.ir[peak],
-    });
-  }
-  const date = new Date().toISOString();
   return {
     schemaVersion: 1,
     id: crypto.randomUUID(),
     sessionId: crypto.randomUUID(),
-    createdAt: date,
+    createdAt: new Date().toISOString(),
     version: DSP_VERSION,
     source: "sweep",
-    title: `${context.speakerId} · ${context.positionName || "測定点"} · ${date}`,
+    title: `${context.speakerId} · ${context.positionName || "測定点"}`,
     context,
     response,
     quality: {
@@ -577,19 +556,27 @@ export function analyzeSweep(
       clippedSamples: dsp.clippedSamples,
       driftPPM: dsp.driftPPM,
     },
-    impulse,
-    decay,
-    waterfall,
-    delaySeconds: null,
+    ...describeImpulse(dsp.ir, sampleRate, dsp.preRoll, low, high),
+    // The timing marker spans 2–8 kHz; a subwoofer's sweep has nothing there.
+    delaySeconds:
+      low < 1000 && high > 7500
+        ? arrival(dsp.ir, sampleRate, dsp.preRoll, dsp.marker)
+        : null,
+    distortion: distortion(
+      dsp.deconvolved,
+      dsp.preRoll,
+      config,
+      dsp.noisePower
+    ),
+    noiseFloor: response.map(({ hz }) => ({
+      hz,
+      db: 10 * Math.log10(dsp.noisePower(hz) * dsp.ir.length + 1e-30),
+    })),
     rawArtifactId: null,
   };
 }
 
-export function analyzeAmbient(
-  samples: Float32Array,
-  sampleRate: number,
-  _context: MeasurementContext
-) {
+export function analyzeAmbient(samples: Float32Array, sampleRate: number) {
   if (
     ![44100, 48000].includes(sampleRate) ||
     !samples.length ||

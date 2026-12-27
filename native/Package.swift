@@ -16,5 +16,7 @@ let package = Package(name: "AcousticLab", platforms: [.macOS(.v14), .tvOS(.v17)
     .testTarget(name: "AcousticCoreTests", dependencies: ["AcousticCore"]),
     .testTarget(name: "DisplayCoreTests", dependencies: ["DisplayCore"]),
     .testTarget(name: "AcousticTransportTests", dependencies: ["AcousticTransport"]),
-    .testTarget(name: "DenonControlTests", dependencies: ["DenonControl"], resources: [.copy("Fixtures")])
+    .testTarget(name: "DenonControlTests", dependencies: ["DenonControl"], resources: [.copy("Fixtures")]),
+    // Holds a link to the file of the iPhone app that operates the receiver.
+    .testTarget(name: "ReceiverHubTests", dependencies: ["DenonControl", "AcousticTransport"])
 ], swiftLanguageModes: [.v5])

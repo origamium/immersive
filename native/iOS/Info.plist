@@ -32,6 +32,7 @@
   <key>NSBonjourServices</key>
   <array>
     <string>_immersivelab._tcp</string>
+    <string>_heos-audio._tcp</string>
   </array>
   <key>NSLocalNetworkUsageDescription</key>
   <string>同じネットワークのApple TVとAVRを測定に使うために接続します。</string>

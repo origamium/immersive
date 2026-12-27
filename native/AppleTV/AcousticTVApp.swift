@@ -5,13 +5,36 @@ import CryptoKit
 import DisplayCore
 import SwiftUI
 
-/// Playback endpoint for the paired iPhone: verified test media for acoustics, pattern programs for Display Lab.
+/// Keeps the HDMI output in Dolby Atmos while a file in Apple's spatial format plays. That format has height channels, but
+/// tvOS switches the output over only for a Dolby stream, so a silent one runs beside it.
+/// Method and measurements: https://github.com/kristofferR/SpatialAudioBridge/blob/main/docs/atmos-output.md
+@MainActor private final class AtmosCarrier {
+    static let stream = Bundle.main.url(forResource: "silent-atmos", withExtension: "mp4")
+    private let player = AVQueuePlayer()
+    private let looper: AVPlayerLooper
+
+    init?() {
+        guard let stream = Self.stream else { return nil }
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: stream))
+        player.automaticallyWaitsToMinimizeStalling = false
+        player.play()
+    }
+
+    /// A stream that stays loaded disturbs Dolby Digital Plus playback.
+    func stop() {
+        player.pause()
+        looper.disableLooping()
+        player.removeAllItems()
+    }
+}
+
+/// Playback endpoint for the paired iPhone: test signals for acoustics, pattern programs for Display Lab.
 @MainActor final class TVEndpoint: ObservableObject {
     @Published var status = "受信を開始すると、iPhoneから操作できます。"
     @Published var active = false
     @Published var connected = 0
-    @Published var player: AVPlayer?
-    @Published var mediaProfile = ""
+    /// The loudspeaker or file that is playing.
+    @Published var playingTitle: String?
     @Published var displayRun: PatternRun?
     @Published var pairingQR: UIImage?
     /// True from the cover appearing until its dismissal has finished.
@@ -22,6 +45,10 @@ import SwiftUI
     private let lease = LinkLease()
     private var watchdog: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var player: AVQueuePlayer?
+    private var looper: AVPlayerLooper?
+    private var carrier: AtmosCarrier?
+    private var outputs: [String] = []
     private var prepared = false, playing = false, preparedUntil = Date.distantPast
     private var lastLedger: Ledger?
     private var uploads: [String: (handle: FileHandle, url: URL, bytes: Int, written: Int, hash: SHA256, ext: String)] = [:]
@@ -51,6 +78,8 @@ import SwiftUI
                 Task { @MainActor in
                     guard let self else { return }
                     self.connected = count
+                    // A run through all loudspeakers takes longer than the screen saver waits.
+                    UIApplication.shared.isIdleTimerDisabled = count > 0
                     if count == 0, self.busy { self.halt("iPhoneとの接続が切れたため停止しました") }
                     else { self.status = count > 0 ? "iPhoneと接続中" : "iPhoneからの接続を待っています" }
                     if count == 0 { self.clearAssets() }
@@ -63,7 +92,12 @@ import SwiftUI
             status = "iPhoneからの接続を待っています"
             for name in [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification, UIApplication.didEnterBackgroundNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    Task { @MainActor in if self?.playing == true { self?.halt("音声経路またはアプリ状態の変化で停止しました") } }
+                    Task { @MainActor in
+                        guard let self, self.playing else { return }
+                        // Switching the same HDMI output to another format is announced as a route change too.
+                        if name == AVAudioSession.routeChangeNotification, Self.currentOutputs() == self.outputs { return }
+                        self.halt("音声経路またはアプリ状態の変化で停止しました")
+                    }
                 })
             }
             watchdog = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -89,8 +123,14 @@ import SwiftUI
         clearAssets()
         active = false
         connected = 0
+        UIApplication.shared.isIdleTimerDisabled = false
         status = "受信を停止しました"
     }
+
+    /// tvOS suspends the app soon after it has left the screen, which ends every connection. Receiving goes on once it is back.
+    private var away = false
+    func leave() { if active { stop(); away = true } }
+    func comeBack() { if away { away = false; start() } }
 
     /// A new key: every iPhone has to scan the code again.
     func resetPairing() {
@@ -115,8 +155,12 @@ import SwiftUI
 
     private func halt(_ reason: String?) {
         player?.pause()
+        looper?.disableLooping()
+        looper = nil
         player = nil
-        mediaProfile = ""
+        carrier?.stop()
+        carrier = nil
+        playingTitle = nil
         prepared = false
         playing = false
         lease.clear()
@@ -133,8 +177,8 @@ import SwiftUI
                                               maximumFramesPerSecond: screen?.maximumFramesPerSecond ?? 0, systemVersion: UIDevice.current.systemVersion)
             return ["kind": "tv", "name": name, "capabilities": [
                 "platform": "tvOS", "systemVersion": UIDevice.current.systemVersion, "actualRate": audio.sampleRate,
-                "channels": audio.outputNumberOfChannels,
-                "notes": ["AVPlayerの音声出力。Atmos表示は14ch分離の証明ではありません。", "高さ出力はアセットと接続経路ごとの検証が必要。"],
+                "channels": audio.outputNumberOfChannels, "maximumChannels": audio.maximumOutputNumberOfChannels,
+                "atmosCarrier": AtmosCarrier.stream != nil,
                 "display": try JSON.object(display),
             ]]
         case "asset.has":
@@ -148,8 +192,7 @@ import SwiftUI
         case "prepare":
             guard !busy else { throw TransportError.message("別の再生・表示を準備中です") }
             lastLedger = nil
-            do { return body["kind"] as? String == "display" ? try await prepareDisplay(body) : try await prepareAcoustic(body) }
-            catch { mediaProfile = ""; throw error }
+            return body["kind"] as? String == "display" ? try await prepareDisplay(body) : try await prepareAcoustic(body)
         case "start":
             if let run = displayRun {
                 guard run.phase == .ready else { throw TransportError.message("表示の準備ができていません") }
@@ -208,52 +251,40 @@ import SwiftUI
 
     // MARK: Acoustics
 
+    private static func currentOutputs() -> [String] { AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid) }
+
+    /// Loads one file. `loop` repeats it without a gap until `stop`.
     private func prepareAcoustic(_ body: [String: Any]) async throws -> [String: Any] {
-        let context = dictionary(body["context"]), manifest = dictionary(body["asset"])
-        let trial = body["validationOnly"] as? Bool == true
-        guard let sha = manifest["sha256"] as? String, let file = asset(sha) else { throw TransportError.message("素材がApple TVにありません。iPhoneから送ってください") }
-        let assetContext = dictionary(manifest["context"]), validation = dictionary(manifest["validation"])
-        switch manifest["mediaProfile"] as? String {
-        case "stereo": mediaProfile = "Stereo"
-        case "multiCh": mediaProfile = "Multi Ch In"
-        case "dolbyAtmos": mediaProfile = "Dolby Atmos"
-        default: mediaProfile = "形式未分類の素材"
-        }
-        let expected = dictionary(context["profile"]), encoded = dictionary(assetContext["profile"])
-        guard let speaker = context["speakerId"] as? String, assetContext["speakerId"] as? String == speaker,
-              ["sampleRate", "sweepSeconds", "startHz", "endHz", "amplitudeDBFS"].allSatisfy({ key in (expected[key] as? Double).map { $0 == encoded[key] as? Double } == true }),
-              (assetContext["referenceSpeaker"] as? String) == (context["referenceSpeaker"] as? String) else {
-            throw TransportError.message("素材がスピーカー・スイープ設定・時間基準と一致しません")
-        }
-        if !trial {
-            let declared = manifest["mediaProfile"] as? String
-            guard manifest["channelMappingVerified"] as? Bool == true, validation["markersVerified"] as? Bool == true,
-                  (validation["speakers"] as? [String])?.contains(speaker) == true,
-                  declared == nil || validation["mediaProfile"] as? String == declared else {
-                throw TransportError.message("素材の形式・チャンネル割当て・経路を先に検証してください")
-            }
-        }
+        guard let sha = body["asset"] as? String, let file = asset(sha) else { throw TransportError.message("素材がApple TVにありません。iPhoneから送ってください") }
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.playback, mode: .moviePlayback)
+        try audio.setSupportsMultichannelContent(true)
         try audio.setActive(true)
-        let item = AVURLAsset(url: file)
-        guard try await item.load(.isPlayable) else { throw TransportError.message("AVPlayerで再生できない素材です") }
-        let duration = try await item.load(.duration).seconds
-        guard duration > 1, duration < 90 else { throw TransportError.message("素材の長さが範囲外です") }
-        let player = AVPlayer(playerItem: AVPlayerItem(asset: item))
-        player.volume = 1
+        let media = AVURLAsset(url: file)
+        guard try await media.load(.isPlayable) else { throw TransportError.message("Apple TVで再生できない素材です") }
+        let duration = try await media.load(.duration).seconds
+        guard duration > 1, duration < 90 else { throw TransportError.message("素材の長さは1〜90秒です") }
+        let codec = try await media.loadTracks(withMediaType: .audio).first?.load(.formatDescriptions).first?.mediaSubType.rawValue
+        guard !busy else { throw TransportError.message("別の再生・表示を準備中です") }
+        let player = AVQueuePlayer(), item = AVPlayerItem(asset: media)
         player.automaticallyWaitsToMinimizeStalling = false
+        if body["loop"] as? Bool == true { looper = AVPlayerLooper(player: player, templateItem: item) } else { player.insert(item, after: nil) }
         self.player = player
+        let hdmi = !audio.currentRoute.outputs.isEmpty && audio.currentRoute.outputs.allSatisfy { $0.portType == .HDMI }
+        if codec == kAudioFormatAPAC, hdmi { carrier = AtmosCarrier() }
+        outputs = Self.currentOutputs()
+        playingTitle = body["title"] as? String ?? "テスト信号"
         prepared = true
         preparedUntil = Date().addingTimeInterval(25)
-        status = "申告形式: \(mediaProfile) · \(trial ? "検証モード" : "検証済み")・再生待ち"
-        return ["ready": true, "duration": duration]
+        status = "再生を待っています"
+        return ["ready": true, "duration": duration, "atmosCarrier": carrier != nil,
+                "output": ["name": audio.currentRoute.outputs.map(\.portName).joined(separator: ", "), "hdmi": hdmi, "channels": audio.maximumOutputNumberOfChannels, "sampleRate": audio.sampleRate]]
     }
 
     private func asset(_ sha: String) -> URL? {
         guard sha.count == 64, sha.allSatisfy({ "0123456789abcdef".contains($0) }) else { return nil }
         return (try? FileManager.default.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil))?
-            .first { $0.deletingPathExtension().lastPathComponent == sha }
+            .first { $0.deletingPathExtension().lastPathComponent == sha && $0.pathExtension != "partial" }
     }
 
     private func beginUpload(_ body: [String: Any]) throws -> [String: Any] {
@@ -300,6 +331,7 @@ import SwiftUI
 struct TVView: View {
     @StateObject private var model = TVEndpoint()
     @State private var checking = DisplayCheckView.launchRequest != nil
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         HStack(alignment: .top, spacing: 60) {
@@ -312,13 +344,11 @@ struct TVView: View {
                         Button("ペアリングをやり直す") { model.resetPairing() }
                     }
                 }
-                if !model.mediaProfile.isEmpty { Text("申告形式: \(model.mediaProfile)").font(.headline) }
+                if let title = model.playingTitle { Text(title).font(.title) }
                 Text(model.status).foregroundStyle(.secondary)
-                Text("検証済みの素材のみ再生します。")
-                    .font(.callout).foregroundStyle(.secondary)
-                if let player = model.player { VideoPlayer(player: player).frame(height: 160) }
                 Spacer()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let qr = model.pairingQR {
                 VStack(spacing: 16) {
                     Image(uiImage: qr).interpolation(.none).resizable().frame(width: 360, height: 360)
@@ -329,6 +359,7 @@ struct TVView: View {
         .padding(70)
         .preferredColorScheme(.dark)
         .onDisappear { model.stop() }
+        .onChange(of: phase) { if phase == .background { model.leave() } else if phase == .active { model.comeBack() } }
         // `-receive` starts listening at launch (simulator checks without the remote).
         .onAppear { if ProcessInfo.processInfo.arguments.contains("-receive"), !model.active { model.start() } }
         .fullScreenCover(isPresented: $checking) { DisplayCheckView { checking = false } }

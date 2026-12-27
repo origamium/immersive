@@ -1,4 +1,4 @@
-import type { MeasurementContext } from "./types";
+import type { MeasurementContext, StimulusFormat } from "./types";
 
 /** An Apple TV paired with the iPhone app. */
 export interface LinkEndpoint {
@@ -9,16 +9,14 @@ export interface LinkEndpoint {
   online: boolean;
 }
 
-/** Test media kept by the iPhone app. `id` is the file's SHA-256. */
+/** A media file the owner brought in. `id` is its SHA-256. */
 export interface StimulusRecord {
   id: string;
   filename: string;
   bytes: number;
-  mediaProfile: "stereo" | "multiCh" | "dolbyAtmos";
+  mediaProfile: StimulusFormat;
   createdAt: string;
   context: MeasurementContext;
-  channelMappingVerified: boolean;
-  validation?: Record<string, unknown> | null;
 }
 
 interface MessageHandler {
@@ -34,21 +32,24 @@ function handler(): MessageHandler | null {
   return webkit?.messageHandlers?.acousticLab ?? null;
 }
 
-/** True inside the iPhone app, which owns devices, stored media and the AVR connection. */
+/** True inside the iPhone app, which owns the microphone, the Apple TV link and the receiver. */
 export const hasNative = () => handler() !== null;
 
-export async function native<T>(
-  op: string,
-  body: Record<string, unknown> = {}
-): Promise<T> {
+export async function native<T>(op: string, body: object = {}): Promise<T> {
   const h = handler();
   if (!h) throw new Error("この操作はiPhoneアプリ内でのみ使えます");
   return (await h.postMessage({ op, body })) as T;
 }
 
-/** One request to a paired endpoint (prepare / start / renew / stop / hello). */
+/** One request to a paired Apple TV (prepare / start / renew / stop / hello). */
 export const linkRequest = <T = Record<string, unknown>>(
   endpoint: string,
   op: string,
   body: Record<string, unknown> = {}
 ) => native<T>("link.request", { endpoint, op, body });
+
+/** Links that the iPhone app follows itself: to one of its other tabs, or to the share sheet for a test signal. */
+export const appTab = (tab: "devices" | "receiver") => `lab://tab/${tab}`;
+export const shareSignal = (id: string) => {
+  window.location.href = `lab://signal/${id}`;
+};

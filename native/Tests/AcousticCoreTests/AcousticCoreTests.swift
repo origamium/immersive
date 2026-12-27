@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import AcousticCore
 final class AcousticCoreTests: XCTestCase {
@@ -59,5 +60,52 @@ final class AcousticCoreTests: XCTestCase {
         XCTAssertThrowsError(try Analyzer.analyzeSweep(recording:Array(repeating:0,count:signal.samples.count),config:config))
         var missing=signal.samples;missing.replaceSubrange(signal.lastMarker..<signal.lastMarker+signal.marker.count,with:repeatElement(0,count:signal.marker.count))
         XCTAssertThrowsError(try Analyzer.analyzeSweep(recording:missing,config:config))
+    }
+    private func decode(_ url: URL) throws -> [[Float]] {
+        let file = try AVAudioFile(forReading: url), buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: buffer)
+        return (0..<Int(buffer.format.channelCount)).map { Array(UnsafeBufferPointer(start: buffer.floatChannelData![$0], count: Int(buffer.frameLength))) }
+    }
+    /// Each file plays only its loudspeaker and the timing reference, at the level and time it was made for.
+    func testStimulusFilesKeepEveryChannelApart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sweep = SweepConfiguration(sweepSeconds: 1), bass = SweepConfiguration(sweepSeconds: 1, startHz: 15, endHz: 400)
+        let files = [StimulusFile(speaker: "FR", format: .stereo)]
+            + ["FL", "C", "SL", "SBR"].map { StimulusFile(speaker: $0, format: .multiCh, reference: "FL", sweep: sweep) }
+            + [StimulusFile(speaker: "LFE", format: .multiCh, reference: "FL", sweep: bass)]
+            + ["C", "SBL", "TFL", "TRR"].map { StimulusFile(speaker: $0, format: .dolbyAtmos, reference: "FL", sweep: sweep) }
+        for file in files {
+            let url = folder.appendingPathComponent("\(file.speaker)-\(file.format.rawValue).mp4")
+            try file.write(to: url)
+            let expected = try file.samples(), got = try decode(url)
+            XCTAssertEqual(got.count, file.format.channels.count)
+            for (i, channel) in file.format.channels.enumerated() {
+                let want = expected[channel] ?? [Float](repeating: 0, count: got[i].count)
+                XCTAssertEqual(got[i].count, want.count)
+                let error = zip(got[i], want).map { abs($0 - $1) }.max()!
+                // One 24-bit step for the lossless files. The coded one adds an error 50 dB below the signal's peak at worst, and 70 dB below it in the silent channels.
+                XCTAssertLessThanOrEqual(error, file.format != .dolbyAtmos ? 1.3e-7 : expected[channel] == nil ? 1e-5 : 1e-4, "\(file.speaker) \(file.format) \(channel)")
+            }
+        }
+        // Two seconds of silence, then the schedule that the analysis expects.
+        let schedule = try Stimulus(sweep), own = try StimulusFile(speaker: "FL", format: .multiCh, sweep: sweep).samples()["FL"]!
+        XCTAssertEqual(own.count, schedule.samples.count + 192_000)
+        XCTAssertEqual(Array(own[96_000..<own.count - 96_000]), schedule.samples.map(Float.init))
+        XCTAssertThrowsError(try StimulusFile(speaker: "TFL", format: .multiCh).samples())
+        XCTAssertThrowsError(try StimulusFile(speaker: "LFE", format: .dolbyAtmos).samples())
+    }
+    func testPinkNoiseIsSteadyAndFallsThreeDecibelsPerOctave() throws {
+        let noise = try StimulusFile(speaker: "C", format: .multiCh, signal: .noise).samples()["C"]!.map(Double.init)
+        let n = StimulusFile.noisePeriod
+        XCTAssertEqual(noise.count, 16 * n)
+        XCTAssertEqual(Array(noise.prefix(n)), Array(noise.suffix(n)))
+        XCTAssertEqual(10 * log10(noise.reduce(0) { $0 + $1 * $1 } / Double(noise.count)), -30, accuracy: 0.01)
+        XCTAssertLessThan(noise.map(abs).max()!, 0.25)
+        let spectrum = FFT.forward(Array(noise.prefix(n)))
+        func level(_ k: Int) -> Double { 10 * log10(pow(spectrum.real[k], 2) + pow(spectrum.imaginary[k], 2)) }
+        for k in [50, 400, 3000] { XCTAssertEqual(level(k) - level(2 * k), 3.01, accuracy: 0.05) }
+        XCTAssertLessThan(level(5), level(50) - 60)
     }
 }

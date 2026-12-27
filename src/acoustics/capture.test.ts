@@ -1,275 +1,169 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { InputMonitor, Recorder } from "./capture";
+import { captureWav, preferredInput, Recorder } from "./capture";
 import { initialContext } from "./defaults";
-import { putLocal } from "./local";
+import { decodeWav } from "./impulse";
+import { getLocal, putLocal } from "./local";
+import { native } from "./native";
 
 vi.mock("./local", () => ({
   captureTabId: () => "test-tab",
   putLocal: vi.fn(async () => {}),
   getLocal: vi.fn(),
 }));
+vi.mock("./native", () => ({ native: vi.fn() }));
 
-class FakeNode {
-  disconnect = vi.fn();
-  connect = vi.fn((node: FakeNode) => {
-    if (node instanceof FakeWorklet)
-      queueMicrotask(() =>
-        node.message({ type: "ready", channelCount: observedChannels })
-      );
-    return node;
-  });
-}
-let observedChannels = 2;
-class FakeWorklet extends FakeNode {
-  static instances: FakeWorklet[] = [];
-  options: AudioWorkletNodeOptions;
-  onprocessorerror: (() => void) | null = null;
-  port = {
-    onmessage: null as
-      | null
-      | ((event: { data: Record<string, unknown> }) => void),
-    close: vi.fn(),
-    postMessage: vi.fn((type: string) => {
-      if (type === "stop")
-        queueMicrotask(() => this.message({ type: "stopped" }));
-    }),
-  };
-  constructor(
-    _context: unknown,
-    _name: string,
-    options: AudioWorkletNodeOptions
-  ) {
-    super();
-    this.options = options;
-    FakeWorklet.instances.push(this);
-  }
-  message(data: Record<string, unknown>) {
-    this.port.onmessage?.({ data });
-  }
-}
-class FakeContext extends EventTarget {
-  static instances: FakeContext[] = [];
-  sampleRate = 48000;
-  state = "running";
-  destination = new FakeNode();
-  audioWorklet = { addModule: vi.fn(async () => {}) };
-  close = vi.fn(async () => {
-    this.state = "closed";
-  });
-  resume = vi.fn(async () => {});
-  createMediaStreamSource = vi.fn(() => new FakeNode());
-  createChannelSplitter = vi.fn(() => new FakeNode());
-  createGain = vi.fn(() =>
-    Object.assign(new FakeNode(), { gain: { value: 1 } })
+const encode = (samples: number[]) =>
+  btoa(
+    String.fromCharCode(...new Uint8Array(Float32Array.from(samples).buffer))
   );
-  createAnalyser = vi.fn(() =>
-    Object.assign(new FakeNode(), {
-      fftSize: 32768,
-      frequencyBinCount: 16384,
-      getFloatFrequencyData: (data: Float32Array) => data.fill(-100),
-      getFloatTimeDomainData: (data: Float32Array) => data.fill(0.1),
-    })
-  );
-  constructor() {
-    super();
-    FakeContext.instances.push(this);
-  }
-}
-function makeStream() {
-  const track = {
-    label: "Steinberg UR12",
-    muted: false,
-    readyState: "live",
-    onended: null as null | (() => void),
-    onmute: null as null | (() => void),
-    getSettings: () => ({
-      deviceId: "ur12",
-      sampleRate: 192000,
-      channelCount: 2,
-      echoCancellation: false,
-      autoGainControl: false,
-      noiseSuppression: false,
-    }),
-    stop: vi.fn(),
-  };
-  return { track, getAudioTracks: () => [track], getTracks: () => [track] };
-}
-let stream: ReturnType<typeof makeStream>;
-let media: EventTarget & { getUserMedia: ReturnType<typeof vi.fn> };
+/** What each `mic.read` answers, one after another; silence afterwards. */
+let reads: { samples: number[]; fault?: string }[];
+let ops: string[];
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.clearAllMocks();
-  observedChannels = 2;
-  FakeContext.instances = [];
-  FakeWorklet.instances = [];
-  stream = makeStream();
-  media = Object.assign(new EventTarget(), {
-    getUserMedia: vi.fn(async () => stream),
-  });
-  vi.stubGlobal("isSecureContext", true);
-  vi.stubGlobal("navigator", { mediaDevices: media });
-  vi.stubGlobal(
-    "document",
-    Object.assign(new EventTarget(), { visibilityState: "visible" })
-  );
-  vi.stubGlobal("AudioContext", FakeContext);
-  vi.stubGlobal("AudioWorkletNode", FakeWorklet);
+  reads = [];
+  ops = [];
+  vi.mocked(native).mockImplementation((async (op: string) => {
+    ops.push(op);
+    if (op === "mic.start")
+      return {
+        name: "Steinberg UR12",
+        kind: "usb",
+        channels: 2,
+        sampleRate: 48000,
+      };
+    if (op !== "mic.read") return true;
+    const next = reads.shift() ?? { samples: [] };
+    return { ...next, samples: encode(next.samples) };
+  }) as typeof native);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => vi.useRealTimers());
 
-describe("discrete microphone capture", () => {
-  it("previews without saving audio and closes its own resources", async () => {
-    const update = vi.fn();
-    const monitor = new InputMonitor(update, vi.fn());
-    const preview = await monitor.start(initialContext(), "ur12", 2);
-    expect(preview.channelCount).toBe(2);
-    expect(preview.deviceLabel).toBe("Steinberg UR12");
-    expect(preview.inputSampleRate).toBe(192000);
-    expect(preview.sampleRate).toBe(48000);
-    expect(preview.peakDBFS).toBeCloseTo(-20);
-    expect(preview.rmsDBFS).toBeCloseTo(-20);
-    expect(update).toHaveBeenCalled();
-    expect(putLocal).not.toHaveBeenCalled();
-    expect(FakeWorklet.instances[0].options).toMatchObject({
-      channelCountMode: "max",
-      channelInterpretation: "discrete",
-      processorOptions: { inputChannel: 2 },
-    });
-    expect(media.getUserMedia).toHaveBeenCalledWith(
-      expect.objectContaining({
-        audio: expect.objectContaining({
-          channelCount: { ideal: 2 },
-          echoCancellation: false,
-        }),
-      })
-    );
-    await monitor.stop();
-    expect(stream.track.stop).toHaveBeenCalledOnce();
-    expect(FakeContext.instances[0].close).toHaveBeenCalledOnce();
-  });
+const chunks = () =>
+  vi
+    .mocked(putLocal)
+    .mock.calls.filter(([store]) => store === "chunks")
+    .map(([, key, value]) => [
+      key.split(":")[1],
+      ...new Float32Array(value as ArrayBuffer),
+    ]);
+const start = (recorder: Recorder) =>
+  recorder.start(initialContext(), "ur12", { channel: 2, purpose: "sweep" });
 
-  it("keeps microphone model, track-reported rate and selected-channel PCM metadata distinct", async () => {
-    const shared = new FakeContext();
-    const context = initialContext();
-    context.microphone = "SHURE SM58";
-    const recorder = new Recorder(vi.fn(), vi.fn());
-    const capture = await recorder.start(context, "ur12", {
-      audioContext: shared as unknown as AudioContext,
-      inputChannel: 1,
-      purpose: "sweep",
-      analysisOwner: "browser",
-    });
-    expect(capture.context.microphone).toBe("SHURE SM58");
-    expect(capture.context.input).toEqual({
+describe("recording", () => {
+  it("stores every sample in order, including those that arrive after stop", async () => {
+    reads = [
+      { samples: [0.5, -0.25] },
+      { samples: [] },
+      { samples: [0.125] },
+      { samples: [0.0625] },
+    ];
+    const level = vi.fn(),
+      recorder = new Recorder(level, vi.fn());
+    const capture = await start(recorder);
+    expect(capture.context.input).toMatchObject({
       deviceId: "ur12",
       label: "Steinberg UR12",
-      channel: 1,
+      channel: 2,
       channelCount: 2,
-      sampleRate: 192000,
     });
-    expect(capture.sampleRate).toBe(48000);
-    const node = FakeWorklet.instances[0];
-    const samples = new Float32Array([0.1, -0.2, 0.3]);
-    node.message({ type: "pcm", samples, startFrame: 0 });
-    const completed = await recorder.stop();
-    expect(completed).toMatchObject({
-      frames: 3,
-      chunkCount: 1,
+    expect(capture.context.microphone).toBe("SHURE SM58");
+    await vi.advanceTimersByTimeAsync(320);
+    expect(level.mock.calls[0][0].peakDBFS).toBeCloseTo(-6.02, 2);
+    const stopping = recorder.stop();
+    await vi.runAllTimersAsync();
+    expect(await stopping).toMatchObject({
       status: "complete",
-      purpose: "sweep",
-      analysisOwner: "browser",
+      frames: 4,
+      chunkCount: 3,
+      sampleRate: 48000,
     });
-    expect(putLocal).toHaveBeenCalledWith(
-      "chunks",
-      `${capture.id}:0`,
-      samples.buffer
-    );
-    expect(shared.close).not.toHaveBeenCalled();
-    expect(stream.track.stop).toHaveBeenCalledOnce();
+    expect(chunks()).toEqual([
+      ["0", 0.5, -0.25],
+      ["1", 0.125],
+      ["2", 0.0625],
+    ]);
+    expect(ops.at(-1)).toBe("mic.stop");
+    expect(ops.filter((op) => op === "mic.stop")).toHaveLength(1);
   });
 
-  it("rejects an unavailable channel based on worklet input, not optimistic track settings", async () => {
-    observedChannels = 1;
-    const monitor = new InputMonitor(vi.fn(), vi.fn());
-    await expect(monitor.start(initialContext(), "ur12", 2)).rejects.toThrow(
-      "実入力 1"
-    );
-    expect(stream.track.stop).toHaveBeenCalledOnce();
-    expect(putLocal).not.toHaveBeenCalled();
-  });
-
-  it("cancels pending permission and releases a stream arriving after stop", async () => {
-    let grant!: (value: typeof stream) => void;
-    media.getUserMedia.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          grant = resolve;
-        })
-    );
-    const recorder = new Recorder(vi.fn(), vi.fn());
-    const start = recorder.start(initialContext(), "ur12");
-    const rejected = expect(start).rejects.toThrow("停止");
-    expect(await recorder.stop("ユーザー停止")).toBeUndefined();
-    await rejected;
-    grant(stream);
-    await Promise.resolve();
-    expect(stream.track.stop).toHaveBeenCalledOnce();
-    expect(putLocal).not.toHaveBeenCalled();
-    expect(FakeContext.instances).toHaveLength(0);
-  });
-
-  it("saves interrupted PCM and releases input on clipping", async () => {
-    const interrupted = vi.fn();
-    const recorder = new Recorder(vi.fn(), interrupted);
-    await recorder.start(initialContext(), "ur12");
-    const node = FakeWorklet.instances[0];
-    node.message({
-      type: "pcm",
-      samples: new Float32Array([0.5, 1]),
-      startFrame: 0,
-    });
-    node.message({ type: "clipping" });
-    const saved = await recorder.stop();
-    expect(saved).toMatchObject({ frames: 2, status: "interrupted" });
-    expect(saved?.reason).toContain("クリッピング");
+  it("ends by itself when the input clips, and keeps what it has", async () => {
+    reads = [{ samples: [0.5] }, { samples: [1] }, { samples: [0.5] }];
+    const interrupted = vi.fn(),
+      recorder = new Recorder(vi.fn(), interrupted);
+    await start(recorder);
+    await vi.runAllTimersAsync();
     expect(interrupted).toHaveBeenCalledOnce();
-    expect(stream.track.stop).toHaveBeenCalledOnce();
+    const capture = await recorder.stop();
+    expect(capture).toMatchObject({ status: "interrupted", frames: 2 });
+    expect(capture?.reason).toContain("音割れ");
+    expect(ops.at(-1)).toBe("mic.stop");
   });
 
-  it("cancels setup safely while owned-context close is still pending", async () => {
-    let finishClose: (() => void) | undefined;
-    const recorder = new Recorder(vi.fn(), vi.fn());
-    const start = recorder.start(initialContext(), "ur12");
-    const rejected = expect(start).rejects.toThrow("停止");
-    // Suspend module preparation while the context already exists.
-    await Promise.resolve();
-    await Promise.resolve();
-    const context = FakeContext.instances[0];
-    context.close.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          finishClose = resolve;
-        })
-    );
-    const stopping = recorder.stop("ユーザー停止");
-    await rejected;
-    finishClose?.();
-    await expect(stopping).resolves.toBeUndefined();
-    expect(stream.track.stop).toHaveBeenCalledOnce();
-  });
-
-  it("interrupts on mute and removes lifecycle listeners at stop", async () => {
-    const interrupted = vi.fn();
-    const recorder = new Recorder(vi.fn(), interrupted);
-    await recorder.start(initialContext(), "ur12");
-    FakeWorklet.instances[0].message({
-      type: "pcm",
-      samples: new Float32Array([0.1]),
-      startFrame: 0,
+  it("passes on why iOS ended the recording", async () => {
+    reads = [{ samples: [0.5] }, { samples: [0.25], fault: "着信" }];
+    const interrupted = vi.fn(),
+      recorder = new Recorder(vi.fn(), interrupted);
+    await start(recorder);
+    await vi.runAllTimersAsync();
+    expect(interrupted).toHaveBeenCalledWith("着信");
+    expect(await recorder.stop()).toMatchObject({
+      status: "interrupted",
+      reason: "着信",
+      frames: 2,
     });
-    stream.track.onmute?.();
+  });
+
+  it("interrupts when the storage is full", async () => {
+    vi.mocked(putLocal).mockImplementation(async (store) => {
+      if (store === "chunks") throw new Error("quota");
+    });
+    reads = [{ samples: [0.5] }];
+    const interrupted = vi.fn(),
+      recorder = new Recorder(vi.fn(), interrupted);
+    await start(recorder);
+    await vi.runAllTimersAsync();
+    expect(interrupted).toHaveBeenCalledWith(expect.stringContaining("保存"));
     expect((await recorder.stop())?.status).toBe("interrupted");
-    media.dispatchEvent(new Event("devicechange"));
-    expect(interrupted).toHaveBeenCalledOnce();
-    expect(stream.track.onmute).toBeNull();
+    vi.mocked(putLocal).mockImplementation(async () => {});
+  });
+
+  it("releases a microphone that opens after stop", async () => {
+    const recorder = new Recorder(vi.fn(), vi.fn());
+    const starting = start(recorder).catch((e: Error) => e.message);
+    expect(await recorder.stop("停止しました")).toBeUndefined();
+    expect(await starting).toContain("停止");
+    expect(ops).toEqual(["mic.start", "mic.stop"]);
+    expect(putLocal).not.toHaveBeenCalled();
+  });
+
+  it("prefers an audio interface to the built-in microphones", () => {
+    const inputs = [
+      { id: "phone", name: "iPhone", kind: "builtin" as const, channels: 1 },
+      { id: "ur12", name: "UR12", kind: "usb" as const, channels: 2 },
+    ];
+    expect(preferredInput(inputs, "")?.id).toBe("ur12");
+    expect(preferredInput(inputs, "phone")?.id).toBe("phone");
+    expect(preferredInput([], "phone")).toBeUndefined();
+  });
+
+  it("exports the recording as a float WAV", async () => {
+    vi.mocked(getLocal).mockImplementation((async (_: string, key: string) =>
+      key === "c:0"
+        ? Float32Array.of(0.5, -0.5).buffer
+        : Float32Array.of(0.25).buffer) as typeof getLocal);
+    const wav = await captureWav({
+      id: "c",
+      createdAt: "",
+      context: initialContext(),
+      sampleRate: 48000,
+      frames: 3,
+      chunkCount: 2,
+      status: "complete",
+    });
+    const { sampleRate, samples } = decodeWav(await wav.arrayBuffer());
+    expect(sampleRate).toBe(48000);
+    expect([...samples]).toEqual([0.5, -0.5, 0.25]);
   });
 });

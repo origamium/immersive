@@ -4,18 +4,18 @@ import {
   analyzeAmbient,
   analyzeImpulse,
   analyzeSweep,
-  convolve,
   decayFit,
-  fft,
   frequencyResponse,
+  gatedResponse,
   generateStimulus,
   recoverImpulse,
   type SweepConfig,
   sincSample,
   stimulusParts,
-  transform,
 } from "./dsp";
+import { convolve, fft, transform } from "./fft";
 import { analyzeLocalCapture, readCaptureSamples } from "./localAnalysis";
+import { earlyResponse } from "./metrics";
 import type { LocalCapture } from "./types";
 
 const localRead = vi.hoisted(() => vi.fn());
@@ -118,6 +118,45 @@ describe("browser acoustic DSP", () => {
       expect(Math.abs(point.db - 20 * Math.log10(0.4))).toBeLessThan(0.1);
   });
 
+  it("measures a subwoofer from another speaker's markers without amplifying out-of-band noise", () => {
+    const sub = { ...config, sampleRate: 48000, startHz: 15, endHz: 400 };
+    const parts = stimulusParts(sub),
+      signal = generateStimulus(sub).map(
+        // Markers at half the level: they come from a different speaker.
+        (x, i) =>
+          i >= parts.sweepStart && i < parts.sweepStart + parts.sweep.length
+            ? x
+            : x * 0.5
+      );
+    let seed = 7;
+    const samples = capture(signal).map((x) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+      return x + (seed / 2147483648) * 3e-4;
+    });
+    const result = recoverImpulse(samples, sub);
+    for (const point of frequencyResponse(result.ir, 48000, 16, 380))
+      expect(Math.abs(point.db - 20 * Math.log10(0.4))).toBeLessThan(0.2);
+    const level = (from: number, to: number) =>
+      result.ir
+        .subarray(from, to)
+        .reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+    expect(
+      level(result.preRoll + 48000, result.ir.length) /
+        level(0, result.ir.length)
+    ).toBeLessThan(0.001);
+    // White noise mostly outside 15–400 Hz must not count against the measurement.
+    expect(result.snrDB).toBeGreaterThan(45);
+
+    const context = initialContext();
+    context.speakerId = "LFE";
+    context.referenceSpeaker = "FL";
+    Object.assign(context.profile, sub);
+    const analysis = analyzeSweep(samples, 48000, context);
+    expect(analysis.delaySeconds).toBeNull();
+    expect(analysis.decay?.map((d) => d.hz)).toEqual([63, 125, 250]);
+    expect(analysis.waterfall?.[0].response.at(-1)?.hz).toBeLessThan(400);
+  });
+
   it("corrects independent clocks in both directions", () => {
     const signal = generateStimulus(config);
     for (const ppm of [-100, 100]) {
@@ -204,13 +243,32 @@ describe("browser acoustic DSP", () => {
     const initial = analysis.waterfall[0].response;
     const maximum = initial.reduce((a, b) => (a.db > b.db ? a : b));
     expect(Math.abs(maximum.hz - 63)).toBeLessThan(2);
-    const late = analysis.waterfall.find((slice) => slice.seconds === 0.3);
-    if (!late) throw new Error("Missing waterfall slice");
-    const latePoint = late.response.reduce((a, b) =>
-      Math.abs(a.hz - 63) < Math.abs(b.hz - 63) ? a : b
-    );
-    expect(latePoint.db - maximum.db).toBeLessThan(-25);
-    expect(latePoint.db - maximum.db).toBeGreaterThan(-35);
+    const at = (seconds: number) => {
+      const slice = analysis.waterfall.find((s) => s.seconds === seconds);
+      if (!slice) throw new Error("Missing waterfall slice");
+      return slice.response.reduce((a, b) =>
+        Math.abs(a.hz - 63) < Math.abs(b.hz - 63) ? a : b
+      ).db;
+    };
+    // Once the 100 ms rise is past the direct sound, the slope is the true 100 dB/s.
+    expect(at(0.1) - at(0.4)).toBeCloseTo(30, 0);
+    expect(maximum.db).toBeGreaterThan(at(0.1));
+  });
+
+  it("keeps a weak mode visible beside a strong one in the waterfall", () => {
+    const fs = 8000;
+    // 40 Hz rings strongly; 90 Hz starts 40 dB lower with the same decay.
+    const ir = Float64Array.from({ length: fs * 2 }, (_, i) => {
+      const t = i / fs;
+      return (
+        Math.exp(-6.9 * t) *
+        (Math.sin(2 * Math.PI * 40 * t) + 0.01 * Math.sin(2 * Math.PI * 90 * t))
+      );
+    });
+    const late = analyzeImpulse(ir, fs).waterfall[12].response;
+    const near = (hz: number) =>
+      late.filter((p) => Math.abs(p.hz - hz) < 3).map((p) => p.db);
+    expect(Math.max(...near(90))).toBeGreaterThan(Math.max(...near(75)) + 6);
   });
 
   it("returns complete SM58 analysis at both supported browser rates", () => {
@@ -222,18 +280,11 @@ describe("browser acoustic DSP", () => {
         name: "synthetic identity",
         sha256: "fixture",
         orientation: "0",
-        splOffsetDB: 94,
         points: [
           { hz: 20, db: 0 },
           { hz: 20000, db: 0 },
         ],
       };
-      context.processing = {
-        echoCancellation: false,
-        autoGainControl: false,
-        noiseSuppression: false,
-      };
-      context.timingVerified = true;
       const result = analyzeSweep(
         capture(generateStimulus({ ...context.profile, sampleRate })),
         sampleRate,
@@ -241,11 +292,8 @@ describe("browser acoustic DSP", () => {
       );
       expect(result.source).toBe("sweep");
       expect(result.quality.level).toBe("relative");
-      expect(
-        result.quality.reasons.some((reason) => reason.includes("SM58"))
-      ).toBe(true);
-      expect(result.context.timingVerified).toBe(false);
-      expect(result.delaySeconds).toBeNull();
+      // The same loudspeaker plays the markers, so it arrives with them.
+      expect(Math.abs(result.delaySeconds ?? 1)).toBeLessThan(2e-6);
       expect(result.impulse?.length).toBeGreaterThan(3000);
       expect(result.decay?.length).toBe(8);
       expect(result.waterfall?.length).toBe(21);
@@ -260,21 +308,39 @@ describe("browser acoustic DSP", () => {
     }
   }, 20000);
 
+  it("windows a reflection away and leaves the direct sound's response", () => {
+    const fs = 48000,
+      ir = new Float64Array(fs);
+    ir[4000] = 0.5;
+    ir[4000 + Math.round(fs * 0.008)] = 0.4;
+    const early = earlyResponse(ir, fs);
+    const ripple = (milliseconds: number) => {
+      const levels = gatedResponse(early, milliseconds, 20000).map((p) => p.db);
+      return Math.max(...levels) - Math.min(...levels);
+    };
+    expect(ripple(5)).toBeLessThan(0.1);
+    expect(ripple(40)).toBeGreaterThan(10);
+    const flat = gatedResponse(early, 5, 20000, [
+      { hz: 20, db: 3 },
+      { hz: 20000, db: 3 },
+    ]);
+    expect(flat[0].hz).toBeCloseTo(200);
+    expect(flat[100].db).toBeCloseTo(20 * Math.log10(0.5) - 3, 1);
+  });
+
   it("measures ambient digital levels without claiming SPL", () => {
     const samples = Float32Array.from(
       { length: 48000 },
       (_, i) => 0.1 * Math.sin((2 * Math.PI * 1000 * i) / 48000)
     );
-    const result = analyzeAmbient(samples, 48000, initialContext());
+    const result = analyzeAmbient(samples, 48000);
     expect(result.rmsDBFS).toBeCloseTo(-23.0103, 3);
     expect(result.peakDBFS).toBeCloseTo(-20, 3);
     expect(result.clippedSamples).toBe(0);
     const peak = result.spectrum.reduce((a, b) => (a.db > b.db ? a : b));
     expect(Math.abs(peak.hz - 1000)).toBeLessThan(15);
     samples[42] = 1;
-    expect(
-      analyzeAmbient(samples, 48000, initialContext()).clippedSamples
-    ).toBe(1);
+    expect(analyzeAmbient(samples, 48000).clippedSamples).toBe(1);
   });
 });
 
@@ -288,7 +354,6 @@ describe("local analysis raw preservation", () => {
     chunkCount: 2,
     status: "complete",
     purpose: "sweep",
-    analysisOwner: "browser",
   });
 
   it("copies complete chunks and refuses missing or inconsistent frames", async () => {

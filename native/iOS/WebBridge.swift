@@ -1,3 +1,4 @@
+import AcousticCore
 import AcousticTransport
 import DisplayCore
 import UIKit
@@ -39,21 +40,37 @@ import WebKit
             guard let profile = body["mediaProfile"] as? String else { throw TransportError.message("音源形式を指定してください") }
             let url = try await pick(from: webView)
             return try JSON.object(try store.add(url, mediaProfile: profile, context: JSONValue(any: body["context"])))
-        case "stimulus.validate":
-            guard let id = body["id"] as? String else { throw TransportError.message("素材を指定してください") }
-            return try JSON.object(try store.validate(id, evidence: body["evidence"] as? [String: Any] ?? [:]))
+        case "stimulus.make":
+            guard let format = (body["format"] as? String).flatMap(StimulusFile.Format.init), let speaker = body["speaker"] as? String,
+                  let signal = StimulusFile.Signal(rawValue: body["signal"] as? String ?? "sweep") else { throw TransportError.message("テスト信号の指定が不正です") }
+            let sweep = dictionary(body["sweep"]), standard = SweepConfiguration()
+            func number(_ key: String, _ fallback: Double) -> Double { sweep[key] as? Double ?? fallback }
+            return ["id": try await store.make(StimulusFile(speaker: speaker, format: format, signal: signal, reference: body["reference"] as? String, sweep: SweepConfiguration(
+                sampleRate: number("sampleRate", standard.sampleRate), sweepSeconds: number("sweepSeconds", standard.sweepSeconds),
+                startHz: number("startHz", standard.startHz), endHz: number("endHz", standard.endHz), amplitudeDBFS: number("amplitudeDBFS", standard.amplitudeDBFS))))]
+        case "stimulus.remove":
+            try store.remove(body["id"] as? String ?? "")
+            return true
         case "stimulus.push":
-            guard let id = body["id"] as? String, let endpoint = body["endpoint"] as? String,
-                  let record = store.all().first(where: { $0.id == id }) else { throw TransportError.message("素材が見つかりません") }
-            try await hub.push(record, to: endpoint)
-            return ["present": true]
-        case "avr.available":
-            return AvrHub.shared.reachable
-        case "avr.request":
-            guard let method = body["method"] as? String, ["GET", "POST"].contains(method), let path = body["path"] as? String else {
-                throw TransportError.message("不正なAVR操作です")
-            }
-            return try await AvrHub.shared.request(method: method, path: path, body: body["body"])
+            guard let id = body["id"] as? String, let endpoint = body["endpoint"] as? String else { throw TransportError.message("素材と再生先を指定してください") }
+            try await hub.push(id, to: endpoint)
+            return true
+        case "mic.inputs":
+            return try await Microphone.shared.inputs()
+        case "mic.start":
+            return try await Microphone.shared.start(input: body["input"] as? String ?? "", channel: body["channel"] as? Int ?? 1)
+        case "mic.read":
+            return try Microphone.shared.read()
+        case "mic.stop":
+            Microphone.shared.stop()
+            return true
+        case "avr.playing":
+            return await AvrHub.shared.playing() ?? NSNull()
+        case "avr.setup":
+            return try await AvrHub.shared.setup()
+        case "avr.apply":
+            try await AvrHub.shared.applySetup(distances: body["distances"] as? [String: Double] ?? [:], levels: body["levels"] as? [String: Double] ?? [:])
+            return true
         default:
             throw TransportError.message("未対応の操作です: \(op)")
         }

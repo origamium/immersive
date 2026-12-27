@@ -1,7 +1,7 @@
 import AVFoundation
+import AcousticCore
 import AcousticTransport
 import CryptoKit
-import DenonControl
 import DisplayCore
 import Network
 import SwiftUI
@@ -40,6 +40,9 @@ import UniformTypeIdentifiers
         browser.start()
     }
 
+    /// The app is back on the screen. iOS ends the search of an app that was away.
+    func resumeBrowsing() { if browsing { browser.start() } }
+
     func pair(uri: String) throws -> LinkPairing {
         guard let pairing = LinkPairing(uri: uri) else { throw TransportError.message("Immersive Labのペアリングコードではありません") }
         try LinkPeers.save(pairing)
@@ -75,27 +78,26 @@ import UniformTypeIdentifiers
         return client
     }
 
-    /// Sends a stored stimulus to an Apple TV unless it already has it.
-    func push(_ record: StimulusRecord, to id: String, progress: @escaping (Double) -> Void = { _ in }) async throws {
-        if try await request(id, "asset.has", ["sha256": record.id])["present"] as? Bool == true { return }
-        let url = try StimulusStore.shared.file(record)
+    /// Sends a test signal to an Apple TV unless it already has it.
+    func push(_ sha: String, to id: String) async throws {
+        if try await request(id, "asset.has", ["sha256": sha])["present"] as? Bool == true { return }
+        let url = try StimulusStore.shared.file(sha)
         let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
-        if try await request(id, "asset.begin", ["sha256": record.id, "bytes": size, "filename": record.filename])["present"] as? Bool == true { return }
+        if try await request(id, "asset.begin", ["sha256": sha, "bytes": size, "filename": url.lastPathComponent])["present"] as? Bool == true { return }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var offset = 0
         while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
-            _ = try await request(id, "asset.chunk", ["sha256": record.id, "offset": offset, "data": chunk.base64EncodedString()])
+            _ = try await request(id, "asset.chunk", ["sha256": sha, "offset": offset, "data": chunk.base64EncodedString()])
             offset += chunk.count
-            progress(Double(offset) / Double(max(size, 1)))
         }
-        _ = try await request(id, "asset.end", ["sha256": record.id], timeout: 120)
+        _ = try await request(id, "asset.end", ["sha256": sha], timeout: 120)
     }
 }
 
 // MARK: - Stimuli
 
-/// A test media file for the Apple TV, kept on the iPhone. `id` is its SHA-256.
+/// A media file the owner brought in, kept on the iPhone. `id` is its SHA-256.
 struct StimulusRecord: Codable, Identifiable, Equatable {
     var id: String
     var filename: String
@@ -104,180 +106,81 @@ struct StimulusRecord: Codable, Identifiable, Equatable {
     var createdAt: Date
     /// Measurement context the file was made for (speaker, sweep profile, timing reference).
     var context: JSONValue
-    var channelMappingVerified: Bool
-    var validation: JSONValue?
 }
 
 @MainActor final class StimulusStore {
     static let shared = StimulusStore()
     static let extensions = ["mp4", "m4a", "mov", "ec3"]
+    /// Files made in this session by SHA-256. They are only a cache: the same request gives the same audio again.
+    private var made: [String: URL] = [:]
 
-    private var directory: URL {
-        get throws {
-            let url = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                .appendingPathComponent("Stimuli", isDirectory: true)
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            return url
-        }
+    private func folder(_ base: FileManager.SearchPathDirectory, _ name: String) throws -> URL {
+        let url = try FileManager.default.url(for: base, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 
     func all() -> [StimulusRecord] {
-        guard let url = try? directory.appendingPathComponent("index.json"), let data = try? Data(contentsOf: url) else { return [] }
+        guard let url = try? folder(.applicationSupportDirectory, "Stimuli").appendingPathComponent("index.json"), let data = try? Data(contentsOf: url) else { return [] }
         return (try? JSON.decoder.decode([StimulusRecord].self, from: data)) ?? []
     }
 
-    func file(_ record: StimulusRecord) throws -> URL {
-        let url = try directory.appendingPathComponent("\(record.id).\(URL(fileURLWithPath: record.filename).pathExtension.lowercased())")
+    func file(_ sha: String) throws -> URL {
+        if let url = made[sha], FileManager.default.fileExists(atPath: url.path) { return url }
+        guard let record = all().first(where: { $0.id == sha }) else { throw TransportError.message("素材が見つかりません") }
+        let url = try folder(.applicationSupportDirectory, "Stimuli").appendingPathComponent("\(sha).\(URL(fileURLWithPath: record.filename).pathExtension.lowercased())")
         guard FileManager.default.fileExists(atPath: url.path) else { throw TransportError.message("素材ファイルがありません") }
         return url
     }
 
-    /// Copies a picked file into the store. Registration is the owner's declaration; validation comes later.
+    /// Writes a test signal and returns its SHA-256.
+    func make(_ signal: StimulusFile) async throws -> String {
+        let s = signal.sweep
+        let recipe = [signal.signal.rawValue, signal.speaker, signal.reference, signal.format.rawValue] + [s.sampleRate, s.sweepSeconds, s.startHz, s.endHz, s.amplitudeDBFS].map { "\($0)" }
+        let folder = try folder(.cachesDirectory, "TestSignals-1"), url = folder.appendingPathComponent(recipe.joined(separator: "_") + ".mp4")
+        let sha = try await Task.detached(priority: .userInitiated) {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                let draft = folder.appendingPathComponent(UUID().uuidString + ".mp4")
+                try signal.write(to: draft)
+                try FileManager.default.moveItem(at: draft, to: url)
+            }
+            return try Self.sha256(url)
+        }.value
+        made[sha] = url
+        return sha
+    }
+
+    private nonisolated static func sha256(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Copies a picked file into the store.
     func add(_ source: URL, mediaProfile: String, context: JSONValue) throws -> StimulusRecord {
         let ext = source.pathExtension.lowercased()
         guard Self.extensions.contains(ext) else { throw TransportError.message("MP4 / M4A / MOV / EC3 を選んでください") }
-        guard ["stereo", "multiCh", "dolbyAtmos"].contains(mediaProfile) else { throw TransportError.message("音源形式が不正です") }
+        guard StimulusFile.Format(rawValue: mediaProfile) != nil else { throw TransportError.message("音源形式が不正です") }
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let size = try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int ?? 0
         guard size > 0, size <= 512 * 1024 * 1024 else { throw TransportError.message("ファイルは512 MiB以下にしてください") }
-        let handle = try FileHandle(forReadingFrom: source)
-        defer { try? handle.close() }
-        var hash = SHA256()
-        while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
-        let sha = hash.finalize().map { String(format: "%02x", $0) }.joined()
-        let target = try directory.appendingPathComponent("\(sha).\(ext)")
+        let sha = try Self.sha256(source), folder = try folder(.applicationSupportDirectory, "Stimuli"), target = folder.appendingPathComponent("\(sha).\(ext)")
         if !FileManager.default.fileExists(atPath: target.path) { try FileManager.default.copyItem(at: source, to: target) }
-        let record = StimulusRecord(id: sha, filename: source.lastPathComponent, bytes: size, mediaProfile: mediaProfile, createdAt: Date(),
-                                    context: context, channelMappingVerified: false, validation: nil)
+        let record = StimulusRecord(id: sha, filename: source.lastPathComponent, bytes: size, mediaProfile: mediaProfile, createdAt: Date(), context: context)
         try save(all().filter { $0.id != sha } + [record])
         return record
     }
 
-    /// Records how the channel mapping and route were checked. Mirrors the evidence the TV requires before normal measurement.
-    func validate(_ id: String, evidence: [String: Any]) throws -> StimulusRecord {
-        guard var record = all().first(where: { $0.id == id }) else { throw TransportError.message("素材が見つかりません") }
-        guard evidence["speakers"] is [String], (evidence["method"] as? String ?? "").count >= 20,
-              (evidence["route"] as? String ?? "").count >= 5, evidence["markersVerified"] as? Bool == true else {
-            throw TransportError.message("チャンネル割当て・経路・マーカーの確認内容を記録してください")
-        }
-        var stamped = evidence
-        stamped["validatedAt"] = ISO8601DateFormatter().string(from: Date())
-        record.validation = JSONValue(any: stamped)
-        record.channelMappingVerified = true
-        try save(all().map { $0.id == id ? record : $0 })
-        return record
-    }
-
-    func remove(_ id: String) throws {
-        let list = all()
-        if let record = list.first(where: { $0.id == id }), let url = try? file(record) { try? FileManager.default.removeItem(at: url) }
-        try save(list.filter { $0.id != id })
+    func remove(_ sha: String) throws {
+        if let url = try? file(sha) { try? FileManager.default.removeItem(at: url) }
+        try save(all().filter { $0.id != sha })
     }
 
     private func save(_ records: [StimulusRecord]) throws {
-        try JSON.encoder.encode(records).write(to: directory.appendingPathComponent("index.json"), options: [.atomic, .completeFileProtection])
-    }
-}
-
-// MARK: - AVR
-
-/// The receiver is controlled from the iPhone directly. Same service and paths as the Mac loopback API.
-@MainActor final class AvrHub: ObservableObject {
-    static let shared = AvrHub()
-
-    @Published var host = UserDefaults.standard.string(forKey: "avrHost") ?? ""
-    @Published var fingerprint = UserDefaults.standard.string(forKey: "avrFingerprint") ?? ""
-    @Published var trustCertificate = false
-    @Published private(set) var running = false
-    @Published private(set) var connecting = false
-    /// False while a connected AVR stops answering the poll.
-    @Published private(set) var reachable = false
-    @Published private(set) var status = ""
-    private(set) var service: ReceiverService?
-    private var poll: Task<Void, Never>?
-
-    private var receiverID: String {
-        if let id = UserDefaults.standard.string(forKey: "avrReceiverID") { return id }
-        let id = UUID().uuidString.lowercased()
-        UserDefaults.standard.set(id, forKey: "avrReceiverID")
-        return id
-    }
-
-    func inspectCertificate() {
-        Task {
-            do {
-                fingerprint = try await DenonCertificateProbe.inspect(host: host)
-                trustCertificate = false
-                status = "表示された指紋がAVR本体のものか確認してから固定してください"
-            } catch {
-                status = error.localizedDescription
-            }
-        }
-    }
-
-    func start() {
-        guard !connecting else { return }
-        let host = host.trimmingCharacters(in: .whitespaces)
-        guard !host.isEmpty else { status = "AVRのIPアドレスかホスト名を入力してください"; return }
-        connecting = true
-        status = "AVRに接続しています"
-        Task {
-            defer { connecting = false }
-            do {
-                let pinned = trustCertificate && !fingerprint.isEmpty ? fingerprint : UserDefaults.standard.string(forKey: "avrFingerprint")
-                let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                    .appendingPathComponent("Receivers/\(receiverID)", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let controller = try ReceiverController(client: DenonClient(http: DenonHTTPTransport(host: host, certificateFingerprint: pinned)),
-                                                        journalURL: directory.appendingPathComponent("journal.json"))
-                // Connected only once the AVR has actually answered.
-                _ = try await controller.read("get_friendly_name")
-                UserDefaults.standard.set(host, forKey: "avrHost")
-                if let pinned { UserDefaults.standard.set(pinned, forKey: "avrFingerprint") }
-                UserDefaults.standard.set(true, forKey: "avrRunning")
-                service = ReceiverService(controller: controller, receiverID: receiverID)
-                running = true
-                reachable = true
-                status = "AVRに接続しました。最初の通信は読み取りだけです"
-                poll = Task {
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(5))
-                        let state = await controller.refresh()
-                        let ok = state.errors.count < DenonClient.statusMethods.count
-                        guard !Task.isCancelled, ok != reachable else { continue }
-                        reachable = ok
-                        status = ok ? "AVRに再接続しました" : "AVRと通信できません。応答があるまで再試行します"
-                    }
-                }
-            } catch {
-                status = "AVRに接続できません。\(error.localizedDescription)"
-            }
-        }
-    }
-
-    /// Reconnects at launch if the user was connected when the app last ran.
-    func resume() {
-        if UserDefaults.standard.bool(forKey: "avrRunning"), !host.isEmpty { start() }
-    }
-
-    func stop() {
-        poll?.cancel()
-        poll = nil
-        if let controller = service?.controller { Task { await controller.shutdown() } }
-        service = nil
-        running = false
-        reachable = false
-        UserDefaults.standard.set(false, forKey: "avrRunning")
-        status = "AVRとの接続を止めました"
-    }
-
-    func request(method: String, path: String, body: Any?) async throws -> Any {
-        guard let service else { throw TransportError.message("iPhoneアプリの「機器」でAVRに接続してください") }
-        // The receiver list involves no AVR traffic; the Web screen reads it once.
-        guard reachable || path == "/api/receivers" else { throw TransportError.message("AVRと通信できません。電源とネットワークを確認してください") }
-        let data = try body.map { try JSONSerialization.data(withJSONObject: $0) } ?? Data()
-        return try await service.route(method: method, uri: path, data: data)
+        try JSON.encoder.encode(records).write(to: folder(.applicationSupportDirectory, "Stimuli").appendingPathComponent("index.json"), options: [.atomic, .completeFileProtection])
     }
 }
 
@@ -286,11 +189,13 @@ struct StimulusRecord: Codable, Identifiable, Equatable {
 struct DevicesView: View {
     @ObservedObject private var hub = LinkHub.shared
     @ObservedObject private var avr = AvrHub.shared
+    @StateObject private var finder = ReceiverFinder()
     @State private var scanning = false
     @State private var message = ""
     /// Why the scanner cannot run: `true` when camera access is denied.
     @State private var unavailable: Bool?
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack {
@@ -306,29 +211,32 @@ struct DevicesView: View {
                     Text("Apple TV")
                 }
                 Section {
-                    TextField("AVRのIPアドレス / ホスト名", text: $avr.host)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .disabled(avr.running || avr.connecting)
-                    if !avr.running {
-                        Button("詳細診断用の証明書を取得") { avr.inspectCertificate() }
-                        if !avr.fingerprint.isEmpty {
-                            Text(avr.fingerprint).font(.caption.monospaced()).textSelection(.enabled)
-                            Toggle("このAVRの証明書として確認した", isOn: $avr.trustCertificate)
+                    if avr.running {
+                        LabeledContent(avr.state?.friendlyName ?? avr.host, value: avr.reachable ? "接続しています" : "応答がありません")
+                        Button("接続を解除", role: .destructive) { avr.stop() }
+                    } else {
+                        ForEach(finder.found) { found in Button("\(found.id)に接続") { finder.connect(found) } }
+                        LabeledContent("IPアドレス") {
+                            TextField("192.168.1.10", text: $avr.host)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.URL)
+                                .submitLabel(.join)
+                                .onSubmit { avr.start() }
                         }
                     }
-                    Button(avr.running ? "AVRとの接続を止める" : "AVRに接続") { avr.running ? avr.stop() : avr.start() }
-                        .disabled(avr.connecting)
-                    if !avr.status.isEmpty { Text(avr.status).foregroundStyle(.secondary) }
                 } header: {
-                    Text("AVR")
+                    Text("AVアンプ")
                 } footer: {
-                    Text("設定は自動で書き換えません。")
+                    Text(avr.status)
                 }
+                .disabled(avr.connecting || finder.connecting)
             }
             .navigationTitle("機器")
-            .onAppear { hub.startBrowsing() }
+            .onAppear { hub.startBrowsing(); finder.start() }
+            .onDisappear { finder.stop() }
+            .onChange(of: phase) { if phase == .active { finder.resume() } }
             .sheet(isPresented: $scanning) {
                 NavigationStack {
                     ZStack {

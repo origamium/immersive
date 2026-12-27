@@ -32,7 +32,9 @@ func cli() async throws {
         print(String(decoding:data,as:UTF8.self));return
     }
     if args.first=="generate",args.count>=2 {
-        let c=SweepConfiguration();try Wave(sampleRate:c.sampleRate,samples:Stimulus(c).samples).encoded().write(to:URL(fileURLWithPath:args[1]));print("Generated a low-level synchronized sweep. No sound was played.");return
+        var c=SweepConfiguration()
+        if args.count>=4 {guard let from=Double(args[2]),let to=Double(args[3]) else{throw AcousticError.invalid("generate <wav> [startHz endHz]")};c.startHz=from;c.endHz=to}
+        try Wave(sampleRate:c.sampleRate,samples:Stimulus(c).samples).encoded().write(to:URL(fileURLWithPath:args[1]));print("Generated a low-level synchronized sweep. No sound was played.");return
     }
     if args.first=="analyze",args.count>=3 {
         let wave=try Wave.read(Data(contentsOf:URL(fileURLWithPath:args[1])))
@@ -52,7 +54,7 @@ func cli() async throws {
       avr status|snapshot|catalog               Read through the running Mac AVR service
       avr operation <operation.json>            Authenticated, revision-checked AVR operation
       devices                                   Inspect CoreAudio capabilities
-      generate <wav>                            Write a 48 kHz ESS + timing markers
+      generate <wav> [startHz endHz]            Write a 48 kHz ESS + timing markers
       analyze <ir.wav> <analysis.json>            Analyze imported mono IR
       record <input-uid> <seconds> <wav>          Native unprocessed capture (channel 1)
     Measurements are recorded and analysed in the iPhone app; this Mac controls the AVR and HomeKit.

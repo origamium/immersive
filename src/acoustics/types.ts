@@ -1,30 +1,28 @@
-export type RouteKind =
-  | "mac-usb"
-  | "mac-hdmi"
-  | "apple-tv"
-  | "browser"
-  | "external";
+import type {
+  ClarityMetric,
+  DistortionPoint,
+  EarlyResponse,
+  GroupDelayPoint,
+  Spectrogram,
+} from "./metrics";
+import type { ReceiverRecord } from "./receiver";
+
 export type Point3 = [number, number, number];
 export type QualityLevel = "verified" | "relative" | "invalid";
+/** What the Apple TV plays: two channels, lossless 7.1, or Apple's spatial format that reaches the receiver as Dolby Atmos. */
+export type StimulusFormat = "stereo" | "multiCh" | "dolbyAtmos";
 export interface SpeakerPosition {
   id: string;
   label: string;
   position: Point3;
-  inputChannel: number | null;
 }
 export interface PlaybackProfile {
-  id: string;
-  name: string;
-  purpose: "music" | "cinema";
-  route: RouteKind;
   sampleRate: number;
-  bitDepth: number;
   amplitudeDBFS: number;
   sweepSeconds: number;
   startHz: number;
   endHz: number;
   repeats: number;
-  settings: Record<string, string>;
   target: ResponsePoint[];
 }
 export interface RoomModel {
@@ -46,21 +44,12 @@ export interface Calibration {
   sha256: string;
   orientation: "0" | "90" | "other";
   points: ResponsePoint[];
-  splOffsetDB: number | null;
 }
 export interface MeasurementContext {
-  avrBinding?: { receiverId: string; channelMap: Record<string, string> };
-  avrObservation?: {
-    receiverId: string;
-    measurementId: string;
-    before: import("../avr/client").ReceiverState;
-    after?: import("../avr/client").ReceiverState;
-    interrupted: boolean;
-    reason?: string;
-  };
   room: RoomModel;
   profile: PlaybackProfile;
   speakerId: string;
+  format?: StimulusFormat;
   position: Point3;
   positionName?: string;
   orientation: string;
@@ -73,24 +62,19 @@ export interface MeasurementContext {
     channel: number;
     channelCount: number;
     sampleRate: number;
-  };
-  acquisition?: {
-    mode: "browser" | "endpoint";
-    outputDeviceId?: string;
-    outputLabel?: string;
-    /** Playback channel, numbered from 1. */
-    outputChannel?: number;
+    /** Where iOS can set it, 0…1. */
+    gain?: number;
   };
   calibration: Calibration | null;
+  /** A note: the knob of an audio interface cannot be read. */
   inputGain: string;
-  amplifierVolume: string;
+  /** The loudspeaker that plays the timing markers. */
   referenceSpeaker: string | null;
-  timingVerified: boolean;
-  processing: {
-    echoCancellation: boolean | null;
-    autoGainControl: boolean | null;
-    noiseSuppression: boolean | null;
-  };
+  /** Measurements that were started together. */
+  run?: { id: string; pass: number };
+  /** Name of the device that played the signal. */
+  player?: string;
+  receiver?: ReceiverRecord;
 }
 export interface DecayMetric {
   hz: number;
@@ -100,13 +84,28 @@ export interface DecayMetric {
   rSquared: number | null;
   reason?: string;
 }
-export interface AnalysisResult {
+export interface AnalysisDetails {
+  impulse?: { seconds: number; value: number }[];
+  waterfall?: { seconds: number; response: ResponsePoint[] }[];
+  early?: EarlyResponse;
+  groupDelay?: GroupDelayPoint[];
+  spectrogram?: Spectrogram;
+  distortion?: DistortionPoint[];
+  /** What the background noise before the sweep amounts to on the scale of `response`. */
+  noiseFloor?: ResponsePoint[];
+}
+export interface AnalysisResult extends AnalysisDetails {
   schemaVersion: 1;
   id: string;
   sessionId: string;
   createdAt: string;
   version: string;
-  source: "frequency-import" | "impulse-import" | "sweep" | "example";
+  source:
+    | "frequency-import"
+    | "impulse-import"
+    | "sweep"
+    | "noise-average"
+    | "example";
   title: string;
   context: MeasurementContext;
   response: ResponsePoint[];
@@ -117,9 +116,13 @@ export interface AnalysisResult {
     clippedSamples: number;
     driftPPM: number | null;
   };
-  impulse?: { seconds: number; value: number }[];
   decay?: DecayMetric[];
-  waterfall?: { seconds: number; response: ResponsePoint[] }[];
+  clarity?: ClarityMetric[];
+  /** Speech transmission index without background noise. */
+  sti?: number | null;
+  /** Direction of the first movement below 1 kHz. */
+  polarity?: 1 | -1 | null;
+  /** Arrival of the direct sound after the timing marker of the reference loudspeaker. */
   delaySeconds: number | null;
   rawArtifactId: string | null;
   localCaptureId?: string;
@@ -139,6 +142,8 @@ export interface AmbientObservation {
   peakDBFS: number;
   clippedSamples: number;
   reasons: string[];
+  /** Sound pressure levels and noise rating curves, if the input was matched to a level meter. */
+  loudness?: { a: number; nc: number; nr: number };
 }
 export interface Experiment {
   id: string;
@@ -153,7 +158,6 @@ export interface Experiment {
 export interface LocalCapture {
   ownerTabId?: string;
   purpose?: "sweep" | "ambient" | "manual";
-  analysisOwner?: "browser";
   id: string;
   createdAt: string;
   context: MeasurementContext;
