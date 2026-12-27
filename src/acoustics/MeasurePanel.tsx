@@ -413,7 +413,12 @@ export function MeasurePanel({ lab }: { lab: Lab }) {
         endpoint: player ?? null,
         context: withInput(context, input),
         speakers,
-        format: setup.format === "auto" ? undefined : setup.format,
+        format:
+          setup.format !== "auto"
+            ? setup.format
+            : player
+              ? undefined
+              : "stereo",
         asset,
         input: input?.id ?? "",
         channel,
@@ -425,7 +430,8 @@ export function MeasurePanel({ lab }: { lab: Lab }) {
         onResult: async (result) => {
           await saveResult(result);
           await lab.reload();
-          lab.select(result.id);
+          // The results that follow do not take the place of one that is being read.
+          if (!lab.run.value.results.length) lab.select(result.id);
           lab.run.set({
             ...lab.run.value,
             results: [...lab.run.value.results, result.id],

@@ -136,7 +136,7 @@ export function AnalysisPanel({ lab }: { lab: Lab }) {
       {result && section === "時間" && <TimeSection result={result} />}
       {result && section === "減衰" && <DecaySection result={result} />}
       {result && section === "情報" && (
-        <InfoSection lab={lab} result={result} />
+        <InfoSection key={result.id} lab={lab} result={result} />
       )}
     </>
   );
@@ -170,7 +170,7 @@ function FrequencySection({
   result: AnalysisResult;
 }) {
   const fraction = lab.setup.smoothing,
-    [gate, setGate] = useState(0),
+    [gated, setGate] = useState(0),
     [low, setLow] = useState(0),
     [added, setAdded] = useState<string[]>([]),
     [level, setLevel] = useState(false),
@@ -198,6 +198,10 @@ function FrequencySection({
     ],
     [result, added, lab.results]
   );
+  // Beside curves that hold the whole sound, one of the direct sound alone would mislead.
+  const gate = shown.length > 1 ? 0 : gated;
+  // A subwoofer has no mid range to compare by.
+  const full = shown.every((r) => (r.response.at(-1)?.hz ?? 0) > 2000);
   const band = bandOf(...shown),
     { minHz } = band,
     maxHz = low || band.maxHz;
@@ -207,7 +211,7 @@ function FrequencySection({
     );
     const drawn = shown.map((r) => {
       const raw =
-        gate && r === result && early
+        gate && early
           ? gatedResponse(
               early,
               gate,
@@ -216,14 +220,18 @@ function FrequencySection({
             )
           : r.response;
       const points = smooth(raw, fraction),
-        offset = level ? (bandLevel(points, 500, 2000) ?? 0) : 0;
+        offset = level
+          ? ((full
+              ? bandLevel(points, 500, 2000)
+              : bandLevel(points, 30, 80)) ?? 0)
+          : 0;
       return {
         name: together ? nameOf(r) : describe(r),
         points: points.map((p) => ({ hz: p.hz, db: p.db - offset })),
       };
     });
     return drawn;
-  }, [shown, result, early, gate, fraction, level, context.calibration]);
+  }, [shown, result, early, gate, fraction, level, full, context.calibration]);
   const average =
     mean && curves.length > 1
       ? averageResponse(curves.map((c) => c.points))
@@ -302,7 +310,7 @@ function FrequencySection({
         {others.length > 0 && (
           <>
             <Toggle
-              label="500 Hz〜2 kHzで高さをそろえる"
+              label={`${full ? "500 Hz〜2 kHz" : "30〜80 Hz"}で高さをそろえる`}
               checked={level}
               onChange={setLevel}
             />
@@ -316,7 +324,7 @@ function FrequencySection({
           options={smoothings}
           onChange={(smoothing) => lab.change({ smoothing })}
         />
-        {early && (
+        {early && shown.length === 1 && (
           <Choice
             label="時間の窓"
             value={gate}
