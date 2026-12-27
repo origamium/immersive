@@ -7,6 +7,8 @@ import { Choice, Group, NumberRow } from "./ui";
 const WaterfallView = lazy(() => import("./WaterfallView"));
 
 export function DecaySection({ result }: { result: AnalysisResult }) {
+  if (!result.decay?.length && !result.waterfall)
+    return <p className="note">この測定には、減衰の情報がありません。</p>;
   return (
     <>
       <ReverberationTime result={result} />

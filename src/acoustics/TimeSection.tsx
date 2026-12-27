@@ -15,8 +15,10 @@ import { Fact, fixed, Group, Segments, useLight } from "./ui";
 const milliseconds = (s: number, digits = 1) => `${fixed(s * 1000, digits)} ms`;
 
 export function TimeSection({ result }: { result: AnalysisResult }) {
-  const { delaySeconds, polarity, context } = result,
+  const { delaySeconds, polarity, context, early, response } = result,
     louder = useLight() ? "濃い" : "明るい";
+  if (!early && !response.some((p) => p.phase !== undefined))
+    return <p className="note">この測定には、時間の情報がありません。</p>;
   return (
     <>
       {(delaySeconds !== null || polarity) && (
