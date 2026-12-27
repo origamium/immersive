@@ -1,5 +1,6 @@
 import type {
   AmbientObservation,
+  AnalysisDetails,
   AnalysisResult,
   Experiment,
   LocalCapture,
@@ -25,14 +26,14 @@ export async function recoverCaptures() {
       await putLocal("captures", capture.id, {
         ...capture,
         status: "interrupted",
-        reason: "録音中に画面が終了しました。保存済みチャンクを復旧しました。",
+        reason: "録音中に画面が閉じました",
       });
     }
   }
 }
 export function openLocal(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB, 2);
+    const request = indexedDB.open(DB, 3);
     request.onupgradeneeded = () => {
       for (const name of [
         "results",
@@ -41,6 +42,7 @@ export function openLocal(): Promise<IDBDatabase> {
         "experiments",
         "settings",
         "observations",
+        "details",
       ])
         if (!request.result.objectStoreNames.contains(name))
           request.result.createObjectStore(name);
@@ -93,7 +95,67 @@ export async function listLocal<T>(store: string): Promise<T[]> {
     db.close();
   }
 }
+export async function removeLocal(
+  store: string,
+  keys: IDBValidKey | IDBKeyRange
+) {
+  const db = await openLocal();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(store, "readwrite");
+      tx.objectStore(store).delete(keys);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
 export const localResults = () => listLocal<AnalysisResult>("results");
+/** The curves behind a result are kept apart, so that the list of results stays small. */
+export async function saveResult(result: AnalysisResult) {
+  const {
+    impulse,
+    waterfall,
+    early,
+    groupDelay,
+    spectrogram,
+    distortion,
+    noiseFloor,
+    ...summary
+  } = result;
+  const details: AnalysisDetails = {
+    impulse,
+    waterfall,
+    early,
+    groupDelay,
+    spectrogram,
+    distortion,
+    noiseFloor,
+  };
+  await putLocal("details", result.id, details);
+  await putLocal("results", result.id, summary);
+}
+export async function withDetails(
+  result: AnalysisResult
+): Promise<AnalysisResult> {
+  return {
+    ...result,
+    ...(await getLocal<AnalysisDetails>("details", result.id)),
+  };
+}
+export async function removeCapture(id: string) {
+  await removeLocal(
+    "chunks",
+    IDBKeyRange.bound(`${id}:`, `${id};`, false, true)
+  );
+  await removeLocal("captures", id);
+}
+export async function removeResult(result: AnalysisResult) {
+  await removeLocal("results", result.id);
+  await removeLocal("details", result.id);
+  if (result.localCaptureId) await removeCapture(result.localCaptureId);
+}
 export const localCaptures = () => listLocal<LocalCapture>("captures");
 export const localExperiments = () => listLocal<Experiment>("experiments");
 export const localObservations = () =>
