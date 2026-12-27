@@ -5,6 +5,8 @@ import {
   bandOf,
   eqSuggestions,
   fittedTarget,
+  levelBand,
+  losesBass,
   roomModes,
   smooth,
 } from "./analysis";
@@ -329,6 +331,8 @@ function FrequencySection({
             "縦の線は、部屋の寸法から求めた固有振動。濃い線は向かい合う2面の間のものです。"}
           {isSM58(context) &&
             "網かけはSM58の仕様（50 Hz〜15 kHz）の範囲外です。"}
+          {losesBass(result) &&
+            "SM58は低音を小さく録る（50 Hzで約8 dB）ので、SWの山とPEQの値は出しません。iPhoneのマイクで測るか、校正ファイルを読み込むと出ます。"}
         </p>
       )}
       {cuts.length > 0 && (
@@ -337,7 +341,7 @@ function FrequencySection({
           note={
             target.length
               ? "目標カーブより3 dB以上高いところと、それを打ち消すPEQの値です。"
-              : "200 Hz〜2 kHzの平均より3 dB以上高いところと、それを打ち消すPEQの値です。"
+              : `${levelBand(result)?.[0] === 30 ? "30〜80 Hz" : "200 Hz〜2 kHz"}の平均より3 dB以上高いところと、それを打ち消すPEQの値です。`
           }
         >
           <table>

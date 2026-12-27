@@ -120,6 +120,9 @@ export function subBehindSeat(room: RoomModel) {
     z = sub.position[2] - room.listener[2];
   return z > 0 && Math.hypot(x, z) < 1;
 }
+/** A subwoofer in front of a vocal microphone without calibration: the roll-off of the microphone would pass for one of the subwoofer. */
+export const losesBass = ({ context }: AnalysisResult) =>
+  context.speakerId === "LFE" && isSM58(context) && !context.calibration;
 /** What was different between two measurements, in words. */
 export function comparisonWarnings(
   a: AnalysisResult,
@@ -227,16 +230,26 @@ export function averageResponse(responses: ResponsePoint[][]): ResponsePoint[] {
   });
 }
 
-/** The target curve at the level of the response: only its shape was wished for. */
-export function fittedTarget({
+/** The band whose level the target and the bass peaks are measured from. Null for a spectrum of whatever was playing. */
+export function levelBand({
+  source,
+  context,
   response,
-  context: {
-    profile: { target },
-  },
-}: AnalysisResult): ResponsePoint[] {
-  const gaps = response.flatMap((p) => {
+}: AnalysisResult): [number, number] | null {
+  if (source === "noise-average" && !context.player) return null;
+  // A subwoofer plays nothing higher up.
+  return context.speakerId === "LFE" || (response.at(-1)?.hz ?? 0) < 2000
+    ? [30, 80]
+    : [200, 2000];
+}
+
+/** The target curve at the level of the response: only its shape was wished for. */
+export function fittedTarget(result: AnalysisResult): ResponsePoint[] {
+  const { target } = result.context.profile,
+    [from, to] = levelBand(result) ?? [1, 0];
+  const gaps = result.response.flatMap((p) => {
     const wanted =
-      p.hz >= 200 && p.hz <= 2000 ? interpolate(target, p.hz) : null;
+      p.hz >= from && p.hz <= to ? interpolate(target, p.hz) : null;
     return wanted === null ? [] : [p.db - wanted];
   });
   if (!gaps.length) return [];
@@ -244,11 +257,13 @@ export function fittedTarget({
   return target.map((p) => ({ hz: p.hz, db: p.db + offset }));
 }
 
-/** Parametric cuts for the bass peaks that rise above the target, or above the level of the mid range. */
+/** Parametric cuts for the bass peaks that rise above the target, or above the level of `levelBand`. */
 export function eqSuggestions(result: AnalysisResult) {
   const target = fittedTarget(result),
-    mid = bandLevel(result.response, 200, 2000);
-  if (result.quality.level === "invalid" || mid === null) return [];
+    band = levelBand(result),
+    mid = band && bandLevel(result.response, ...band);
+  if (result.quality.level === "invalid" || mid === null || losesBass(result))
+    return [];
   const points = smooth(result.response, 12),
     from = isSM58(result.context) ? 50 : 20;
   const peaks: { hz: number; gainDB: number; q: number }[] = [];

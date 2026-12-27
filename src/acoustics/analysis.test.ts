@@ -5,6 +5,7 @@ import {
   comparisonWarnings,
   eqSuggestions,
   firstReflections,
+  fittedTarget,
   interpolate,
   parseResponse,
   responseDistance,
@@ -118,6 +119,43 @@ describe("measurement methodology", () => {
     r.context.profile.target = [];
     r.quality.level = "invalid";
     expect(eqSuggestions(r)).toEqual([]);
+  });
+  it("measures the peaks of a subwoofer from its own range", () => {
+    const r = result();
+    r.context.microphoneProfile = "unknown";
+    r.context.microphone = "";
+    r.context.speakerId = "LFE";
+    // 24 dB per octave from 120 Hz on, as the receiver filters the LFE channel.
+    r.response = Array.from({ length: 220 }, (_, i) => {
+      const hz = 15 * 2 ** (i / 48);
+      return {
+        hz,
+        db:
+          -20 -
+          10 * Math.log10(1 + (hz / 120) ** 8) +
+          8 * Math.exp(-((Math.log2(hz / 45) * 5) ** 2)),
+      };
+    });
+    const [cut, ...rest] = eqSuggestions(r);
+    expect(rest).toEqual([]);
+    expect(Math.abs(cut.hz - 45)).toBeLessThan(2);
+    expect(cut.gainDB).toBeGreaterThan(-8);
+    r.context.profile.target = [20, 20000].map((hz) => ({ hz, db: 75 }));
+    expect(Math.abs(fittedTarget(r)[0].db + 20)).toBeLessThan(4);
+    // A vocal microphone would bend the curve itself.
+    r.context.microphoneProfile = "sm58";
+    expect(eqSuggestions(r)).toEqual([]);
+  });
+  it("finds no peaks in a spectrum of whatever was playing", () => {
+    const r = result();
+    r.source = "noise-average";
+    r.response = Array.from({ length: 240 }, (_, i) => ({
+      hz: 20 * 2 ** (i / 24),
+      db: i === 48 ? 0 : -30,
+    }));
+    expect(eqSuggestions(r)).toEqual([]);
+    r.context.player = "ホームシアター";
+    expect(eqSuggestions(r)).toHaveLength(1);
   });
   it("averages sound power, not decibels, over several places", () => {
     const flat = (db: number) => [

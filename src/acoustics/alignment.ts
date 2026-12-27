@@ -1,5 +1,4 @@
-import { bandLevel, soundSpeed } from "./analysis";
-import { isSM58 } from "./microphones";
+import { bandLevel, losesBass, soundSpeed } from "./analysis";
 import { type ReceiverSpeaker, receiverChannel } from "./receiver";
 import type { AnalysisResult } from "./types";
 
@@ -40,16 +39,13 @@ export function alignment(results: AnalysisResult[]): AlignmentRow[] {
       r,
     ]);
   const facts = [...speakers].map(([speaker, list]) => {
-    const sub = speaker === "LFE",
-      { context } = list[0],
-      // A vocal microphone hears so little bass that every subwoofer would seem too soft.
-      deaf = sub && isSM58(context) && !context.calibration;
     const delays = list.flatMap((r) => r.delaySeconds ?? []),
       levels = list.flatMap((r) => {
-        const level = sub
-          ? bandLevel(r.response, 30, 80)
-          : bandLevel(r.response, 500, 2000);
-        return level === null || deaf || !comparable
+        const level =
+          speaker === "LFE"
+            ? bandLevel(r.response, 30, 80)
+            : bandLevel(r.response, 500, 2000);
+        return level === null || losesBass(r) || !comparable
           ? []
           : [level - (volumeOf(r) ?? 0)];
       });
@@ -60,7 +56,7 @@ export function alignment(results: AnalysisResult[]): AlignmentRow[] {
       polarity: list.find((r) => r.polarity)?.polarity ?? null,
       setup: list.find((r) => r.context.receiver?.setup)?.context.receiver
         ?.setup,
-      speed: soundSpeed(context.room.temperature),
+      speed: soundSpeed(list[0].context.room.temperature),
     };
   });
   const reference =
