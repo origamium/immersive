@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
@@ -35,11 +34,11 @@ struct MeasurementWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = "AcousticIOS/1"
-        configuration.allowsInlineMediaPlayback = true
+        // A measurement goes on while another tab is open. By default WebKit suspends a page that is not on the screen.
+        configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.setURLSchemeHandler(BundledSite(), forURLScheme: Self.origin.scheme)
         configuration.userContentController.addScriptMessageHandler(WebBridge(), contentWorld: .page, name: WebBridge.name)
         let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.uiDelegate = context.coordinator
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -54,51 +53,40 @@ struct MeasurementWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         private var exports: [ObjectIdentifier: URL] = [:]
-
-        func webView(
-            _ webView: WKWebView,
-            requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-            initiatedByFrame frame: WKFrameInfo,
-            type: WKMediaCaptureType,
-            decisionHandler: @escaping (WKPermissionDecision) -> Void
-        ) {
-            guard MeasurementWebView.isBundled(origin), type == .microphone else {
-                decisionHandler(.deny)
-                return
-            }
-
-            switch AVCaptureDevice.authorizationStatus(for: .audio) {
-            case .authorized:
-                decisionHandler(.grant)
-            case .notDetermined:
-                AVCaptureDevice.requestAccess(for: .audio) { granted in
-                    Task { @MainActor in
-                        decisionHandler(granted ? .grant : .deny)
-                    }
-                }
-            default:
-                decisionHandler(.deny)
-            }
-        }
 
         func webView(
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
-            guard let target = navigationAction.request.url else {
-                decisionHandler(.cancel)
-                return
+            guard let target = navigationAction.request.url else { return decisionHandler(.cancel) }
+            if navigationAction.shouldPerformDownload, target.scheme == "blob" { return decisionHandler(.download) }
+            switch (target.scheme, target.host()) {
+            case (MeasurementWebView.origin.scheme, MeasurementWebView.origin.host):
+                return decisionHandler(.allow)
+            case (MeasurementWebView.origin.scheme, "tab") where ["receiver", "devices"].contains(target.lastPathComponent):
+                UserDefaults.standard.set(target.lastPathComponent, forKey: "tab")
+            case (MeasurementWebView.origin.scheme, "signal"):
+                // A test signal for a player that does not run this app.
+                do {
+                    show(UIActivityViewController(activityItems: [try StimulusStore.shared.file(target.lastPathComponent)], applicationActivities: nil), from: webView)
+                } catch {
+                    show(UIAlertController(error: error), from: webView)
+                }
+            case ("https", _) where navigationAction.navigationType == .linkActivated:
+                UIApplication.shared.open(target)
+            default:
+                break
             }
-            if navigationAction.shouldPerformDownload, target.scheme == "blob" {
-                decisionHandler(.download)
-            } else if target.scheme == MeasurementWebView.origin.scheme, target.host == MeasurementWebView.origin.host {
-                decisionHandler(.allow)
-            } else {
-                decisionHandler(.cancel)
-            }
+            decisionHandler(.cancel)
+        }
+
+        /// iOS ends the page when memory runs short. What was recorded up to then is stored and offered again after the reload.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            Microphone.shared.stop()
+            webView.reload()
         }
 
         // MARK: Exports (WAV / CSV / JSON / ZIP made by the page) go to the share sheet.
