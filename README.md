@@ -73,7 +73,7 @@ pnpm native:test
 
 - Apple TVから7.1chのPCMと7.1.4chのAPACがチャンネルどおりに出ること
 - 高さの信号がアンプにDolby Atmosとして届くこと
-- アンプへの距離とレベルの書き込み
+- アンプの操作と、距離・レベルの書き込み（設定の読み取りは確かめた）
 - UR12とiPhoneのマイクでの録音の質
 
 保存、権限、通信の作りは[docs/architecture.md](docs/architecture.md)にあります。
