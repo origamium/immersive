@@ -1,13 +1,16 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialContext } from "./defaults";
 import {
   exportBackup,
+  impulseWav,
   observationCSV,
   reportHTML,
   restoreBackup,
   resultCSV,
+  resultText,
 } from "./export";
+import { decodeWav } from "./impulse";
 import { sha256 } from "./local";
 import type { AmbientObservation, AnalysisResult, LocalCapture } from "./types";
 
@@ -25,6 +28,10 @@ vi.mock("./local", async (importOriginal) => {
     ),
     putLocal: vi.fn(async (store: string, key: string, value: unknown) => {
       memory.set(`${store}:${key}`, value);
+    }),
+    saveResult: vi.fn(async ({ impulse, ...result }: AnalysisResult) => {
+      memory.set(`results:${result.id}`, result);
+      memory.set(`details:${result.id}`, { impulse });
     }),
     localResults: async () => list("results"),
     localCaptures: async () => list("captures"),
@@ -52,7 +59,6 @@ function fixture() {
     chunkCount: 1,
     status: "complete",
     purpose: "ambient",
-    analysisOwner: "browser",
   };
   const observation: AmbientObservation = {
     schemaVersion: 1,
@@ -69,7 +75,28 @@ function fixture() {
     clippedSamples: 0,
     reasons: ["絶対SPLではありません"],
   };
-  return { capture, observation };
+  const result: AnalysisResult = {
+    schemaVersion: 1,
+    id: crypto.randomUUID(),
+    sessionId: "local",
+    createdAt: capture.createdAt,
+    version: "test",
+    source: "sweep",
+    title: "FL",
+    context,
+    response: [{ hz: 100, db: -10, phase: 90 }],
+    quality: {
+      level: "relative",
+      reasons: [],
+      snrDB: 40,
+      clippedSamples: 0,
+      driftPPM: null,
+    },
+    delaySeconds: null,
+    rawArtifactId: null,
+    localCaptureId: capture.id,
+  };
+  return { capture, observation, result };
 }
 
 async function archive(data: unknown, pcm: Record<string, Uint8Array> = {}) {
@@ -98,13 +125,7 @@ afterEach(() => {
 });
 
 describe("local measurement backups", () => {
-  it("round trips v2 observations, input metadata and raw PCM", async () => {
-    const { capture, observation } = fixture();
-    const pcm = new Float32Array([0.1, -0.1]).buffer;
-    memory.set(`captures:${capture.id}`, capture);
-    memory.set(`chunks:${capture.id}:0`, pcm);
-    memory.set(`observations:${observation.id}`, observation);
-    memory.set("settings:context", capture.context);
+  const backup = async (withRecordings: boolean) => {
     let blob: Blob | undefined;
     vi.spyOn(URL, "createObjectURL").mockImplementation((value) => {
       blob = value as Blob;
@@ -112,18 +133,59 @@ describe("local measurement backups", () => {
     });
     vi.stubGlobal("document", { createElement: () => ({ click: vi.fn() }) });
     vi.useFakeTimers();
-    await exportBackup();
+    await exportBackup(withRecordings);
     if (!blob) throw new Error("Missing backup");
-    const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
-    const data = JSON.parse(strFromU8(files["data.json"]));
-    expect(data.version).toBe(2);
-    expect(data.observations).toEqual([observation]);
+    return new File([blob], "backup.zip");
+  };
+
+  it("round trips results with their curves, observations and recordings", async () => {
+    const { capture, observation, result } = fixture();
+    const pcm = new Float32Array([0.1, -0.1]).buffer,
+      details = { impulse: [{ seconds: 0, value: 1 }] };
+    memory.set(`captures:${capture.id}`, capture);
+    memory.set(`chunks:${capture.id}:0`, pcm);
+    memory.set(`observations:${observation.id}`, observation);
+    memory.set(`results:${result.id}`, result);
+    memory.set(`details:${result.id}`, details);
+    memory.set("settings:context", capture.context);
+    const file = await backup(true),
+      before = new Map(memory);
     memory.clear();
-    await restoreBackup(new File([blob], "backup.zip"));
-    expect(memory.get(`observations:${observation.id}`)).toEqual(observation);
-    expect(memory.get(`chunks:${capture.id}:0`)).toEqual(pcm);
-    expect(memory.get("settings:context")).toEqual(capture.context);
-    expect(memory.has(`results:${observation.id}`)).toBe(false);
+    // The screen decides whether the settings replace those that are there.
+    before.delete("settings:context");
+    expect(await restoreBackup(file)).toEqual(capture.context);
+    expect(memory).toEqual(before);
+  });
+
+  it("leaves the recordings out when they are not wanted", async () => {
+    const { capture, observation, result } = fixture();
+    memory.set(`captures:${capture.id}`, capture);
+    memory.set(`chunks:${capture.id}:0`, new ArrayBuffer(8));
+    memory.set(`observations:${observation.id}`, observation);
+    memory.set(`results:${result.id}`, result);
+    const files = unzipSync(
+      new Uint8Array(await (await backup(false)).arrayBuffer())
+    );
+    expect(Object.keys(files).sort()).toEqual(["data.json", "manifest.json"]);
+    memory.clear();
+    await restoreBackup(await backup(false));
+    expect([...memory.keys()]).toEqual([]);
+  });
+
+  it("splits the curves off results from older backups", async () => {
+    const { result } = fixture(),
+      impulse = [{ seconds: 0, value: 1 }];
+    await restoreBackup(
+      await archive({
+        version: 2,
+        results: [{ ...result, impulse }],
+        captures: [],
+        experiments: [],
+        observations: [],
+      })
+    );
+    expect(memory.get(`results:${result.id}`)).toEqual(result);
+    expect(memory.get(`details:${result.id}`)).toEqual({ impulse });
   });
 
   it("restores v1 data and preserves existing immutable IDs", async () => {
@@ -173,7 +235,7 @@ describe("local measurement backups", () => {
       experiments: [],
       observations: [observation],
     });
-    await expect(restoreBackup(missing)).rejects.toThrow("録音チャンク");
+    await expect(restoreBackup(missing)).rejects.toThrow("録音の一部");
     expect(memory.size).toBe(0);
   });
 
@@ -191,29 +253,19 @@ describe("local measurement backups", () => {
 
 describe("export boundary", () => {
   it("applies the microphone limitation to stored results on export", () => {
-    const { capture } = fixture();
-    const result: AnalysisResult = {
-      schemaVersion: 1,
-      id: crypto.randomUUID(),
-      sessionId: "local",
-      createdAt: capture.createdAt,
-      version: "browser-1",
-      source: "sweep",
-      title: "Local sweep",
-      context: capture.context,
-      response: [{ hz: 100, db: -10 }],
-      quality: {
-        level: "verified",
-        reasons: [],
-        snrDB: 40,
-        clippedSamples: 0,
-        driftPPM: null,
-      },
-      delaySeconds: null,
-      rawArtifactId: null,
-      localCaptureId: capture.id,
-    };
+    const { result } = fixture();
+    result.quality.level = "verified";
     expect(resultCSV(result)).toContain("# quality relative");
     expect(reportHTML(result)).toContain("SM58は単一指向性");
+  });
+
+  it("writes text and WAV that other programs read", async () => {
+    expect(resultText(fixture().result)).toMatch(
+      /^\* FL\n[\s\S]*\n100\.000 -10\.000 90\.000\n$/
+    );
+    const wav = decodeWav(
+      await impulseWav(Float32Array.of(0, 0.002, -0.001), 48000).arrayBuffer()
+    );
+    expect([...wav.samples]).toEqual([0, 1, -0.5]);
   });
 });
