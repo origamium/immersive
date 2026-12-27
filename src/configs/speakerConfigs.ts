@@ -4,7 +4,6 @@ export interface SpeakerConfig {
   angle: number; // degrees from front center
   elevation: number; // degrees from horizontal (0 = floor level, positive = ceiling)
   distance: number; // distance from listener
-  color: string;
 }
 
 export interface SurroundConfig {
@@ -12,36 +11,6 @@ export interface SurroundConfig {
   label: string;
   speakers: SpeakerConfig[];
 }
-
-// Color palette for speakers
-const colors = {
-  // Floor speakers
-  frontLeft: "#e74c3c",
-  center: "#2ecc71",
-  frontRight: "#3498db",
-  sideLeft: "#9b59b6",
-  sideRight: "#e67e22",
-  surroundBackLeft: "#1abc9c",
-  surroundBackRight: "#f1c40f",
-  frontWideLeft: "#e91e63",
-  frontWideRight: "#00bcd4",
-  // Height speakers (wall-mounted, Auro-3D style 30° elevation)
-  frontHeightLeft: "#ff5722",
-  frontHeightRight: "#2196f3",
-  surroundHeightLeft: "#9c27b0",
-  surroundHeightRight: "#4caf50",
-  rearHeightLeft: "#009688",
-  rearHeightRight: "#ff9800",
-  centerHeight: "#795548",
-  // Top speakers (ceiling-mounted, Dolby Atmos style 45° elevation)
-  topFrontLeft: "#ff7043",
-  topFrontRight: "#42a5f5",
-  topMiddleLeft: "#ab47bc",
-  topMiddleRight: "#66bb6a",
-  topRearLeft: "#26a69a",
-  topRearRight: "#ffa726",
-  topSurround: "#8d6e63",
-};
 
 // ===== Speaker distances =====
 const floorDistance = 2.5;
@@ -62,7 +31,6 @@ const FL: SpeakerConfig = {
   angle: -30,
   elevation: 0,
   distance: floorDistance,
-  color: colors.frontLeft,
 };
 const FR: SpeakerConfig = {
   id: "FR",
@@ -70,7 +38,6 @@ const FR: SpeakerConfig = {
   angle: 30,
   elevation: 0,
   distance: floorDistance,
-  color: colors.frontRight,
 };
 
 // Center: 0°
@@ -80,7 +47,6 @@ const C: SpeakerConfig = {
   angle: 0,
   elevation: 0,
   distance: floorDistance,
-  color: colors.center,
 };
 
 // Surround/Side Left/Right: ±110° (per Denon diagrams, wider than 90°)
@@ -90,7 +56,6 @@ const SL: SpeakerConfig = {
   angle: -110,
   elevation: 0,
   distance: floorDistance,
-  color: colors.sideLeft,
 };
 const SR: SpeakerConfig = {
   id: "SR",
@@ -98,7 +63,6 @@ const SR: SpeakerConfig = {
   angle: 110,
   elevation: 0,
   distance: floorDistance,
-  color: colors.sideRight,
 };
 
 // Surround Back Left/Right: ±150° (rear surrounds)
@@ -108,7 +72,6 @@ const SBL: SpeakerConfig = {
   angle: -150,
   elevation: 0,
   distance: floorDistance,
-  color: colors.surroundBackLeft,
 };
 const SBR: SpeakerConfig = {
   id: "SBR",
@@ -116,7 +79,6 @@ const SBR: SpeakerConfig = {
   angle: 150,
   elevation: 0,
   distance: floorDistance,
-  color: colors.surroundBackRight,
 };
 
 // Front Wide Left/Right: ±60° (between front and surround)
@@ -126,7 +88,6 @@ const FWL: SpeakerConfig = {
   angle: -60,
   elevation: 0,
   distance: floorDistance,
-  color: colors.frontWideLeft,
 };
 const FWR: SpeakerConfig = {
   id: "FWR",
@@ -134,7 +95,6 @@ const FWR: SpeakerConfig = {
   angle: 60,
   elevation: 0,
   distance: floorDistance,
-  color: colors.frontWideRight,
 };
 
 // ===== Height Speakers (wall-mounted, 30° elevation) =====
@@ -147,7 +107,6 @@ const FHL: SpeakerConfig = {
   angle: -30,
   elevation: heightElevation,
   distance: heightDistance,
-  color: colors.frontHeightLeft,
 };
 const FHR: SpeakerConfig = {
   id: "FHR",
@@ -155,7 +114,6 @@ const FHR: SpeakerConfig = {
   angle: 30,
   elevation: heightElevation,
   distance: heightDistance,
-  color: colors.frontHeightRight,
 };
 
 // Surround Height Left/Right: ±110° at 30° elevation (above SL/SR) - used in Auro-3D
@@ -165,7 +123,6 @@ const SHL: SpeakerConfig = {
   angle: -110,
   elevation: heightElevation,
   distance: heightDistance,
-  color: colors.surroundHeightLeft,
 };
 const SHR: SpeakerConfig = {
   id: "SHR",
@@ -173,7 +130,6 @@ const SHR: SpeakerConfig = {
   angle: 110,
   elevation: heightElevation,
   distance: heightDistance,
-  color: colors.surroundHeightRight,
 };
 
 // Rear Height Left/Right: ±150° at 30° elevation (above SBL/SBR)
@@ -183,7 +139,6 @@ const RHL: SpeakerConfig = {
   angle: -150,
   elevation: heightElevation,
   distance: heightDistance,
-  color: colors.rearHeightLeft,
 };
 const RHR: SpeakerConfig = {
   id: "RHR",
@@ -191,7 +146,6 @@ const RHR: SpeakerConfig = {
   angle: 150,
   elevation: heightElevation,
   distance: heightDistance,
-  color: colors.rearHeightRight,
 };
 
 // Center Height: 0° at 30° elevation (above C) - used in Auro-3D
@@ -201,7 +155,6 @@ const CH: SpeakerConfig = {
   angle: 0,
   elevation: heightElevation,
   distance: heightDistance,
-  color: colors.centerHeight,
 };
 
 // ===== Top Speakers (ceiling-mounted, 45° elevation) =====
@@ -214,7 +167,6 @@ const TFL: SpeakerConfig = {
   angle: -45,
   elevation: topElevation,
   distance: topDistance,
-  color: colors.topFrontLeft,
 };
 const TFR: SpeakerConfig = {
   id: "TFR",
@@ -222,7 +174,6 @@ const TFR: SpeakerConfig = {
   angle: 45,
   elevation: topElevation,
   distance: topDistance,
-  color: colors.topFrontRight,
 };
 
 // Top Middle Left/Right: ±90° at 45° elevation (above side position)
@@ -232,7 +183,6 @@ const TML: SpeakerConfig = {
   angle: -90,
   elevation: topElevation,
   distance: topDistance,
-  color: colors.topMiddleLeft,
 };
 const TMR: SpeakerConfig = {
   id: "TMR",
@@ -240,7 +190,6 @@ const TMR: SpeakerConfig = {
   angle: 90,
   elevation: topElevation,
   distance: topDistance,
-  color: colors.topMiddleRight,
 };
 
 // Top Rear Left/Right: ±135° at 45° elevation
@@ -250,7 +199,6 @@ const TRL: SpeakerConfig = {
   angle: -135,
   elevation: topElevation,
   distance: topDistance,
-  color: colors.topRearLeft,
 };
 const TRR: SpeakerConfig = {
   id: "TRR",
@@ -258,7 +206,6 @@ const TRR: SpeakerConfig = {
   angle: 135,
   elevation: topElevation,
   distance: topDistance,
-  color: colors.topRearRight,
 };
 
 // Top Surround: 90° (or 0°) at 45° elevation - single overhead speaker
@@ -268,7 +215,6 @@ const TS: SpeakerConfig = {
   angle: 0,
   elevation: topElevation,
   distance: topDistance,
-  color: colors.topSurround,
 };
 
 // ===== Surround Configurations =====

@@ -1,5 +1,3 @@
-import { Text } from "@react-three/drei";
-
 interface TVProps {
   position: [number, number, number];
 }
@@ -34,17 +32,6 @@ export const TV = ({ position }: TVProps) => {
         <boxGeometry args={[0.6, 0.04, 0.25]} />
         <meshStandardMaterial color="#333333" />
       </mesh>
-
-      {/* Label */}
-      <Text
-        position={[0, 0.6, 0]}
-        fontSize={0.12}
-        color="#888888"
-        anchorX="center"
-        anchorY="bottom"
-      >
-        FRONT
-      </Text>
     </group>
   );
 };

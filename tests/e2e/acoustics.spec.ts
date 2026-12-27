@@ -88,10 +88,20 @@ test("rejects malformed responses and never fabricates measurements", async ({
   }
 });
 
-test("reaches the layout visualizer and comes back", async ({ page }) => {
+test("draws the loudspeaker layouts without asking the internet for anything", async ({
+  page,
+}) => {
+  const outside: string[] = [];
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => {
+    outside.push(route.request().url());
+    return route.abort();
+  });
   await page.goto("/");
   await tab(page, "設定");
-  await page.getByRole("link", { name: /ビジュアライザー/ }).click();
-  await page.getByRole("link", { name: "音響測定に戻る" }).click();
-  await expect(page.getByRole("navigation", { name: "画面" })).toBeVisible();
+  await page.getByText("スピーカー配置のビジュアライザー").click();
+  await page.getByLabel("構成").selectOption({ label: "11.1ch (7.1.4) Top" });
+  const layout = page.getByRole("img", { name: "11.1ch (7.1.4) Topの3D表示" });
+  for (const name of ["FL", "SBR", "TRL"])
+    await expect(layout.getByText(name, { exact: true })).toBeVisible();
+  expect(outside).toEqual([]);
 });

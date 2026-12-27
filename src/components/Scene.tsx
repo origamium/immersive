@@ -11,16 +11,6 @@ import { SoundObject } from "./SoundObject";
 import { Speaker } from "./Speaker";
 import { TV } from "./TV";
 
-// Sound object colors
-const soundColors = [
-  "#ff6b6b",
-  "#4ecdc4",
-  "#ffe66d",
-  "#95e1d3",
-  "#f38181",
-  "#aa96da",
-];
-
 interface SceneProps {
   speakers: SpeakerConfig[];
   soundObjectCount: number;
@@ -72,7 +62,6 @@ export const Scene = ({ speakers, soundObjectCount }: SceneProps) => {
             position={position}
             rotationY={rotationY}
             label={speaker.label}
-            color={speaker.color}
             angle={speaker.angle}
             elevation={speaker.elevation}
             isCeiling={ceiling}
@@ -87,7 +76,6 @@ export const Scene = ({ speakers, soundObjectCount }: SceneProps) => {
           // biome-ignore lint/suspicious/noArrayIndexKey: The index is the permanent identity of an append-only sound slot.
           key={i}
           id={i}
-          color={soundColors[i % soundColors.length]}
         />
       ))}
     </>

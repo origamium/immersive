@@ -6,7 +6,6 @@ import { soundPositionStore } from "../stores/soundPositions";
 
 interface SoundObjectProps {
   id: number;
-  color: string;
 }
 
 // Generate random parameters for each sound object's trajectory
@@ -33,7 +32,7 @@ const generateTrajectoryParams = (id: number) => {
   };
 };
 
-export const SoundObject = ({ id, color }: SoundObjectProps) => {
+export const SoundObject = ({ id }: SoundObjectProps) => {
   const meshRef = useRef<Mesh>(null);
   const params = useMemo(() => generateTrajectoryParams(id), [id]);
 
@@ -66,8 +65,8 @@ export const SoundObject = ({ id, color }: SoundObjectProps) => {
   return (
     <Sphere ref={meshRef} args={[0.15, 16, 16]} position={[0, 0.3, 0]}>
       <meshStandardMaterial
-        color={color}
-        emissive={color}
+        color="#0a84ff"
+        emissive="#0a84ff"
         emissiveIntensity={0.5}
       />
     </Sphere>

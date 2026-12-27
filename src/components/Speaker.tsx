@@ -1,14 +1,14 @@
-import { Sphere, Text } from "@react-three/drei";
+import { Sphere } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useRef } from "react";
 import type { Mesh, MeshBasicMaterial, MeshStandardMaterial } from "three";
+import { StageLabel } from "../acoustics/StageLabel";
 import { soundPositionStore } from "../stores/soundPositions";
 
 interface SpeakerProps {
   position: [number, number, number];
   rotationY: number; // Only Y rotation for facing center
   label: string;
-  color?: string;
   angle: number;
   elevation: number;
   isCeiling: boolean;
@@ -85,7 +85,6 @@ export const Speaker = ({
   position,
   rotationY,
   label,
-  color = "#333333",
   angle,
   elevation,
   isCeiling,
@@ -113,7 +112,6 @@ export const Speaker = ({
     );
 
     if (materialRef.current) {
-      materialRef.current.emissive.setHex(0xff6b6b);
       materialRef.current.emissiveIntensity = intensity * 0.8;
     }
 
@@ -137,7 +135,12 @@ export const Speaker = ({
       <group rotation={[0, rotationY, 0]}>
         <mesh ref={meshRef}>
           <boxGeometry args={boxArgs} />
-          <meshStandardMaterial ref={materialRef} color={color} />
+          <meshStandardMaterial
+            ref={materialRef}
+            color="#8e8e93"
+            emissive="#0a84ff"
+            emissiveIntensity={0}
+          />
         </mesh>
 
         {/* Glow sphere indicating speaker activity */}
@@ -149,25 +152,16 @@ export const Speaker = ({
         >
           <meshBasicMaterial
             ref={glowMaterialRef}
-            color="#ff6b6b"
+            color="#0a84ff"
             transparent
             opacity={0}
           />
         </Sphere>
       </group>
 
-      {/* Label - always horizontal for readability */}
-      <Text
-        position={[0, isCeiling ? -0.2 : 0.35, 0]}
-        fontSize={0.12}
-        color="#ffffff"
-        anchorX="center"
-        anchorY={isCeiling ? "top" : "bottom"}
-        outlineWidth={0.008}
-        outlineColor="#000000"
-      >
+      <StageLabel position={[0, isCeiling ? -0.25 : -0.42, 0]}>
         {label}
-      </Text>
+      </StageLabel>
     </group>
   );
 };

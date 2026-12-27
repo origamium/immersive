@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { listenerDistance, parseResponse, roomModes } from "./analysis";
 import { decibels, ResponseChart } from "./Charts";
 import { speakerName } from "./defaults";
@@ -17,7 +17,8 @@ import {
   TextRow,
 } from "./ui";
 
-const MeasurementRoom = lazy(() => import("./MeasurementRoom"));
+const MeasurementRoom = lazy(() => import("./MeasurementRoom")),
+  SpeakerLayouts = lazy(() => import("../visualizer/SpeakerLayouts"));
 
 export function SettingsPanel({ lab }: { lab: Lab }) {
   return (
@@ -26,12 +27,24 @@ export function SettingsPanel({ lab }: { lab: Lab }) {
       <Speakers lab={lab} />
       <Microphone lab={lab} />
       <Target lab={lab} />
-      <Group>
-        <a className="row link" href="/visualizer">
-          スピーカー配置のビジュアライザー
-        </a>
-      </Group>
+      <Layouts />
     </>
+  );
+}
+
+function Layouts() {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>スピーカー配置のビジュアライザー</summary>
+      {open && (
+        <div className="group">
+          <Suspense fallback={<div className="stage" />}>
+            <SpeakerLayouts />
+          </Suspense>
+        </div>
+      )}
+    </details>
   );
 }
 
