@@ -43,9 +43,9 @@ import UIKit
     private var tape: Tape?
     private var observers: [NSObjectProtocol] = []
 
-    /// Every connected input. The iPhone's own microphones are listed one by one.
+    /// Every connected input. The iPhone's own microphones are listed one by one. Asks for no permission, because the screen calls it all the time.
     func inputs() async throws -> [[String: Any]] {
-        try await prepare()
+        try prepare()
         return (AVAudioSession.sharedInstance().availableInputs ?? []).flatMap { port -> [[String: Any]] in
             let kind = port.portType == .builtInMic ? "builtin" : port.portType == .usbAudio ? "usb" : "other"
             guard let sources = port.dataSources, sources.count > 1 else {
@@ -55,8 +55,7 @@ import UIKit
         }
     }
 
-    private func prepare() async throws {
-        guard await AVAudioApplication.requestRecordPermission() else { throw TransportError.message("マイクの使用が許可されていません。「設定」でこのアプリにマイクを許可してください") }
+    private func prepare() throws {
         guard engine == nil else { return }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement)
@@ -66,7 +65,8 @@ import UIKit
     /// Starts recording one channel. An empty `id` takes the input iOS would choose.
     func start(input id: String, channel: Int) async throws -> [String: Any] {
         stop()
-        try await prepare()
+        guard await AVAudioApplication.requestRecordPermission() else { throw TransportError.message("マイクの使用が許可されていません。「設定」でこのアプリにマイクを許可してください") }
+        try prepare()
         let session = AVAudioSession.sharedInstance()
         let parts = id.split(separator: "|", maxSplits: 1).map(String.init)
         if let uid = parts.first {
