@@ -57,6 +57,10 @@ public final class ReceiverService:@unchecked Sendable {
         case "center-boost":return try receiverJSON(await controller.applyCenterBoost(id:id,expectedRevision:revision,deadline:expires))
         case "restore-preset":return try receiverJSON(await controller.restorePreset(id:id,expectedRevision:revision,resolveConflicts:body["resolveConflicts"] as? Bool ?? false,deadline:expires))
         case "import-preset":guard let saved=body["saved"] as? [String:Int] else{throw DenonError.invalid("Missing preset")};return try receiverJSON(await controller.importLegacyPreset(id:id,saved:saved,expectedRevision:revision))
+        case "measurement-begin","measurement-renew","measurement-end":
+            guard let lease=(body["measurementId"] as? String).flatMap(UUID.init(uuidString:)) else{throw DenonError.invalid("Missing measurementId")}
+            let measurement=kind=="measurement-begin" ? try await controller.beginMeasurement(id:lease,expectedRevision:revision):kind=="measurement-renew" ? try await controller.renewMeasurement(id:lease):try await controller.endMeasurement(id:lease)
+            return ["status":"succeeded","measurement":try receiverJSON(measurement)]
         default:break
         }
         operation.createdAt=created;operation.expiresAt=expires

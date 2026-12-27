@@ -68,6 +68,21 @@ final class ControllerTests:XCTestCase {
         let lease=try await controller.endMeasurement(id:id);XCTAssertTrue(lease.interrupted);XCTAssertNotNil(lease.after)
         let duplicate=try await controller.endMeasurement(id:id);XCTAssertEqual(duplicate.id,id)
     }
+    /// The requests `src/avr/measurement.ts` makes around every AVR-bound measurement.
+    func testMeasurementLeaseThroughTheServiceAPI() async throws {
+        let (controller,_)=try make(FakeAVR()),service=ReceiverService(controller:controller,receiverID:"test")
+        let revision=await controller.refresh().revision,lease=UUID().uuidString.lowercased(),format=ISO8601DateFormatter()
+        func post(_ kind:String) async throws -> [String:Any] {
+            let body:[String:Any]=["id":UUID().uuidString,"expectedRevision":revision,"kind":kind,"measurementId":lease,"createdAt":format.string(from:Date()),"expiresAt":format.string(from:Date().addingTimeInterval(9))]
+            let reply=try await service.route(method:"POST",uri:"/api/operation",data:JSONSerialization.data(withJSONObject:body))
+            return try XCTUnwrap((reply as? [String:Any])?["measurement"] as? [String:Any])
+        }
+        let begun=try await post("measurement-begin")
+        XCTAssertEqual((begun["id"] as? String)?.lowercased(),lease);XCTAssertEqual(begun["interrupted"] as? Bool,false);XCTAssertNotNil(begun["before"])
+        _ = try await post("measurement-renew")
+        let ended=try await post("measurement-end")
+        XCTAssertNotNil(ended["after"]);XCTAssertEqual(ended["interrupted"] as? Bool,false)
+    }
     func testPhysicalRemoteChangeInterruptsMeasurement() async throws {
         let fake=FakeAVR(),(controller,_)=try make(fake)
         let state=await controller.refresh(),id=UUID()
