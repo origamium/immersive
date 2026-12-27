@@ -4,14 +4,15 @@
 
 ## 構成
 
-- React Web: 測定条件、結果・履歴・比較・調整、AVR画面。`/visualizer`は3Dスピーカー配置の別画面。iPhoneアプリの中では、ネイティブのブリッジ（`window.webkit.messageHandlers.acousticLab`）経由でApple TV・素材・AVRを使う。
-- ブラウザー単体: 共有AudioContextで離散L/R再生と選択入力の録音、Web WorkerでESS逆畳み込み・減衰解析。入力プレビューは保存せず、暗騒音は応答とは別の`AmbientObservation`に保存する。
-- iOS SwiftUI: 3つのタブ。
-  - 音響: アプリに同梱したWeb画面（`pnpm build`の`dist`）を`lab://app/`としてWKWebViewで開き、マイク権限を管理する。インターネットは使わない。同梱以外のページへの移動、マイク要求、カメラ要求は拒否する。
-  - ディスプレイ: Display Lab（[docs/display-lab](display-lab/design.md)）。カメラはネイティブだけが使う。
-  - 機器: Apple TVのペアリング（TVの画面のQRを読み取る）、AVRへの接続。
-- tvOS SwiftUI: ペアリングしたiPhoneから操作される再生端末。検証済みの音響素材をAVPlayerで再生し、Display Labのパターンを描画する。保存するのはペアリングの鍵だけで、素材は一時領域に置き、接続が切れたら消す。
-- Mac: AVRのループバックAPI（同じMac上のブラウザー用）、HomeKit、CLI（機器の診断、ESSの生成、IRの解析、ネイティブ録音）。測定の再生と解析はしない。
+- iOS SwiftUI: 4つのタブ。
+  - 音響: アプリに同梱したWeb画面（`pnpm build`の`dist`）を`lab://app/`としてWKWebViewで開く。インターネットは使わない。画面の外へのリンクは、`lab://tab/…`（ほかのタブ）、`lab://signal/…`（テスト信号の共有シート）、タップされた`https`（Safari）だけを受け付ける。
+  - アンプ: AVアンプの操作と、届いている信号の表示。ネイティブの画面。
+  - ディスプレイ: Display Lab（[docs/display-lab](display-lab/design.md)）。
+  - 機器: Apple TVのペアリング（TVの画面のQRを読み取る）、AVアンプへの接続。
+- 同梱のReact画面（`src/acoustics`）: 測定の手順、解析、調整、ライブ、履歴、設定。マイク、Apple TV、テスト信号、アンプは、ネイティブのブリッジ（`window.webkit.messageHandlers.acousticLab`、`src/acoustics/native.ts`）で使う。ブリッジは同梱ページからの呼び出しだけに答える。解析はWeb Workerで行う。`/visualizer`は3Dスピーカー配置の別画面。
+- ブラウザーで開いた場合はブリッジがないので、読み込んだデータの解析と比較だけができる。
+- tvOS SwiftUI: ペアリングしたiPhoneから操作される再生端末。受け取った測定音をAVPlayerで再生し、Display Labのパターンを描画する。保存するのはペアリングの鍵だけで、測定音は一時領域に置き、接続が切れたら消す。
+- Mac: AVアンプのループバックAPI、HomeKit、CLI（機器の診断、IRの解析、ネイティブ録音）。測定には関わらない。
 
 ## iPhoneとApple TVの通信
 
@@ -19,30 +20,41 @@
 - TVの「ペアリングをやり直す」で鍵を作り直すと、それまでのiPhoneはすべて接続できなくなる。
 - メッセージは長さ付きのJSON（`{id, op, body}` → `{id, ok, result | error}`）。操作は`hello`、`asset.has / begin / chunk / end`、`prepare`、`start`、`renew`、`stop`。
 - 再生・表示はリース制。`start`から5秒以内に`renew`が来なければ止める。iPhoneとの接続が切れた時も止める。TVは0.1秒ごとに監視し、音声経路の変化やアプリ状態の変化でも止める。
-- 素材はiPhoneに保管し、測定の前にTVへ送る（1 MiBずつ）。TVはSHA-256を照合してから一時領域に置く。iPhoneとの接続がすべて切れた時、受信を止めた時、アプリの起動時に消すので、次の接続では送り直す。
+- 測定音は測定の前にTVへ送る（1 MiBずつ）。TVはSHA-256を照合してから一時領域に置く。iPhoneとの接続がすべて切れた時、受信を止めた時、アプリの起動時に消すので、次の接続では送り直す。
 
-## 測定の流れ（Apple TV）
+## 測定の流れ
 
-1. iPhoneアプリで素材を選ぶ。前左右は同梱の標準スイープ（`public/stimuli`、条件は`src/acoustics/default-stimuli.json`、生成は`scripts/generate-default-stimuli.py`）を使え、ほかはファイルを登録する。どちらもSHA-256で識別する。検証モードで再生し、対象スピーカーの分離と前後の時刻基準を確認して、検証記録を保存する。
-2. 測定では、AVRの測定ロックを取り（AVRに接続している場合）、録音を始めてから`prepare`（素材と測定条件をTVが照合）→`start`。リースを1秒ごとに更新する。
-3. 収録後にTVを止め、iPhoneの中で解析する。結果と原音はIndexedDB（このアプリのWebView内）に保存する。
+1. `stimulus.make`: iPhoneがテスト信号を作る（`AcousticCore/StimulusFile.swift`）。同じ条件なら作り置きを使う。利用者が追加したファイルも使える（`Application Support/Stimuli`、SHA-256で識別）。
+2. `stimulus.push` → `prepare`: TVへ送り、再生の準備をさせる。TVは長さと、いまの出力先・チャンネル数を返す。
+3. `mic.start` → `start`: 録音を始めてから鳴らす。リースを1秒ごとに更新する。鳴っている間に、1秒ごとにアンプの表示（`avr.playing`）を読む。
+4. `mic.read`: 録音は150 msごとに画面へ渡し、IndexedDBに書く。
+5. `stop`の後、次のスピーカーを鳴らしている間に、前の録音をWeb Workerで解析する。
+
+「調整」の書き込みは`avr.apply`。1つ書くたびに読み返して確かめ、最初の書き込みの前の値を`speakerBackup`に残す。アンプの設定（`avr.setup`）は測定ごとに結果へ記録する。
+
+`mic.*`は1つだけ開ける。iOSの測定モード（`AVAudioSession.Mode.measurement`）で、選んだ入力の1チャンネルを渡す。途切れ、着信、マイクの変更、アプリを離れた時は録音を中断し、理由を返す。
 
 ## 保存
 
-Web PCMは32,768サンプルのFloat32チャンクとしてIndexedDBへ順序付き保存。欠落、クリップ、非表示、入力ミュート、デバイス変更、120秒上限で中断する。解析に失敗しても原音は残り、「原音から再解析」で再試行できる。
+録音はFloat32のまとまりでIndexedDBへ順に保存する。途切れ、音割れ、中断、120秒の上限で止める。解析に失敗しても録音は残り、「履歴」から解析し直せる。
 
 - iPhoneアプリの中のWeb画面のデータは、そのアプリのWebView領域（オリジン`lab://app`）に保存される。Safariや別のブラウザーとは共有しない。
-- IndexedDB v2は既存ストアを維持して`observations`を追加。バックアップdata v2へ環境音を含め、復元はv1/v2を受け入れる。ハッシュmanifestはv1を維持する。
-- ローカルESSの`AnalysisResult`はschemaVersion 1/source sweepのまま、`localCaptureId`で原音を参照する。以前のバージョンでサーバーへ同期した原音（状態`uploaded`）も、端末内のPCMから再解析できる。
-- WebのZIPは「この端末にある」結果・原音・ログ。復元前に全ハッシュを確認する。既存IDを上書きしない。端末を失うとデータも失うので、ZIPを定期的に書き出す。iPhoneアプリでは、画面が作った`blob:`のファイルだけをダウンロードとして受け取り、共有シートに渡す。
-- iPhoneアプリが保管するもの: 音響素材（`Application Support/Stimuli`）、Display Labの結果（`Application Support/DisplayLab`、バックアップ対象外）、ペアリングの鍵（Keychain、この端末のみ）、AVRの接続先と証明書の指紋（UserDefaults）。
+- IndexedDBはv3。`results`には一覧に要るものだけを置き、グラフのもとの大きなデータは`details`に分けた。v1・v2のデータはそのまま読める。
+- バックアップのZIPは、結果・録音（選んだ場合）・記録・環境音とハッシュの一覧。以前の版が書き出したZIPも復元できる。
+- 結果（`AnalysisResult`）は`localCaptureId`で録音を参照する。サーバーへ同期していた頃の録音（状態`uploaded`）も、端末内のデータから解析し直せる。
+- 復元の前に全ハッシュを確認する。同じIDは上書きしない。iPhoneを失うとデータも失うので、ZIPを定期的に書き出す。画面が作った`blob:`のファイルは共有シートに渡す。
+- 画面の外で保管するもの: 追加した信号ファイル（`Application Support/Stimuli`）、テスト信号の作り置き（キャッシュ）、Display Labの結果（`Application Support/DisplayLab`、バックアップ対象外）、ペアリングの鍵（Keychain、この端末のみ）、AVRの接続先と証明書の指紋（UserDefaults）。
 
 ## 権限
 
 - Apple TVを操作できるのは、TVの画面のQRを読み取ったiPhoneだけ。
-- AVRは、iPhoneアプリ（「機器」で接続）またはMac Companion（ループバック、トークン認証）から操作する。測定ロック中は音量などの変更を受け付けない。詳細診断のTLS証明書は、利用者が指紋を確認してから固定する。
-- iPhoneアプリはローカルネットワーク、マイク、カメラの許可を使う時だけ求める。
+- AVアンプは、iPhoneアプリ（「機器」で接続）またはMac（ループバック、トークン認証）から操作する。詳細な設定に使うTLSの証明書は、利用者が指紋を確認してから固定する。
+- iPhoneアプリは、ローカルネットワーク、マイク、カメラの許可を使う時だけ求める。マイクは録音を始める時に求める。
 
 ## 検証の範囲
 
-`pnpm test`（応答・比較・品質条件・IR取り込み・AVRブリッジ）、`swift test --package-path native`（FFT・IR・減衰・WAV・±100 ppm・欠落、Display Lab、事前共有鍵TLSでの往復と別の鍵の拒否）、`pnpm test:e2e`（Chromium/WebKitの操作、疑似入力録音、模擬ブリッジでのAVR操作）。疑似入力・シミュレーターは実機の音響精度やAtmos分離を保証しない。
+- `pnpm test`: 応答、歪み、到達差、極性、明瞭さ、反射、群遅延、ライブの解析、距離の探索、測定の手順、保存と復元。
+- `pnpm test:e2e`: ChromiumとWebKitで、画面から測定・解析・調整を通す。`tests/e2e/phone.ts`が、寸法の分かっている部屋・Apple TV・アンプの代わりをする。
+- `pnpm native:test`: テスト信号、FFT、IR、アンプの通信、Display Lab、事前共有鍵TLSでの往復と別の鍵の拒否。
+
+仮想の部屋とシミュレーターは、実機の音の正しさやDolby Atmosの出力を保証しない。
