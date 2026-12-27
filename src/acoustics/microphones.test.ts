@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comparisonWarnings, eqSuggestions } from "./analysis";
+import { eqSuggestions } from "./analysis";
 import { initialContext } from "./defaults";
 import { microphoneQuality } from "./microphones";
 import type { AnalysisResult } from "./types";
@@ -18,7 +18,6 @@ const result = (): AnalysisResult => ({
       name: "on-axis",
       sha256: "test",
       orientation: "0",
-      splOffsetDB: null,
       points: [
         { hz: 20, db: 0 },
         { hz: 20000, db: 0 },
@@ -41,14 +40,9 @@ const result = (): AnalysisResult => ({
   rawArtifactId: null,
 });
 describe("microphone-specific measurement limits", () => {
-  it("downgrades old SM58 results even with a calibration file, and blocks EQ", () => {
+  it("downgrades old SM58 results even with a calibration file", () => {
     const r = result();
-    r.context.profile.target = [
-      { hz: 20, db: 0 },
-      { hz: 20000, db: 0 },
-    ];
     expect(microphoneQuality(r).quality.level).toBe("relative");
-    expect(eqSuggestions(r)).toEqual([]);
     expect(r.quality.level).toBe("verified"); // no mutation of archived data
     expect(microphoneQuality(microphoneQuality(r)).quality.reasons).toEqual(
       microphoneQuality(r).quality.reasons
@@ -64,19 +58,20 @@ describe("microphone-specific measurement limits", () => {
     r.context.microphone = "calibrated omni";
     expect(microphoneQuality(r)).toBe(r);
   });
-  it("warns about input channel and playback path changes", () => {
-    const a = result(),
-      b = result();
-    a.context.input = {
-      deviceId: "ur12",
-      label: "UR12",
-      channel: 1,
-      channelCount: 2,
-      sampleRate: 192000,
-    };
-    b.context.input = { ...a.context.input, channel: 2 };
-    b.context.acquisition = { mode: "browser", outputChannel: 2 };
-    expect(comparisonWarnings(a, b).join()).toContain("入力機器");
-    expect(comparisonWarnings(a, b).join()).toContain("出力機器");
+  it("leaves EQ suggestions below the microphone's range out", () => {
+    const r = result();
+    r.response = Array.from({ length: 240 }, (_, i) => {
+      const hz = 20 * 2 ** (i / 24);
+      return {
+        hz,
+        db:
+          8 * Math.exp(-((Math.log2(hz / 35) * 6) ** 2)) +
+          8 * Math.exp(-((Math.log2(hz / 90) * 6) ** 2)),
+      };
+    });
+    expect(eqSuggestions(r).map((p) => Math.round(p.hz / 10))).toEqual([9]);
+    r.context.microphoneProfile = "measurement";
+    r.context.microphone = "calibrated omni";
+    expect(eqSuggestions(r)).toHaveLength(2);
   });
 });

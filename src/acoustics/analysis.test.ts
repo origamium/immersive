@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  averageResponse,
+  bandLevel,
   comparisonWarnings,
   eqSuggestions,
+  firstReflections,
   interpolate,
   parseResponse,
   responseDistance,
@@ -93,21 +96,86 @@ describe("measurement methodology", () => {
     c.room.height = 0;
     expect(roomModes(c.room)).toEqual([]);
   });
-  it("blocks EQ recommendations without calibration and a target", () => {
+  it("suggests cuts for bass peaks above the mid range, or above a target", () => {
     const r = result();
     expect(eqSuggestions(r)).toEqual([]);
+    const peak = (hz: number, at: number, db: number) =>
+      db * Math.exp(-((Math.log2(hz / at) * 5) ** 2));
+    r.response = Array.from({ length: 480 }, (_, i) => {
+      const hz = 20 * 2 ** (i / 48);
+      return { hz, db: -30 + peak(hz, 80, 9) + peak(hz, 160, 2) };
+    });
+    const [cut, ...rest] = eqSuggestions(r);
+    expect(rest).toEqual([]);
+    expect(cut.hz).toBeGreaterThan(77);
+    expect(cut.hz).toBeLessThan(83);
+    expect(cut.gainDB).toBeLessThan(-7);
+    // Only the shape of a target counts, not its level.
+    r.context.profile.target = [20, 20000].map((hz) => ({ hz, db: 75 }));
+    expect(eqSuggestions(r)[0].hz).toBe(cut.hz);
+    r.context.profile.target = r.response.map((p) => ({ ...p, db: p.db + 75 }));
+    expect(eqSuggestions(r)).toEqual([]);
+    r.context.profile.target = [];
     r.quality.level = "invalid";
     expect(eqSuggestions(r)).toEqual([]);
   });
-  it("detects context changes before drawing causal conclusions", () => {
+  it("averages sound power, not decibels, over several places", () => {
+    const flat = (db: number) => [
+      { hz: 100, db },
+      { hz: 200, db },
+      { hz: 400, db },
+    ];
+    const mean = averageResponse([flat(0), flat(-100), flat(0).slice(0, 2)]);
+    expect(mean.map((p) => p.hz)).toEqual([100, 200]);
+    expect(mean[0].db).toBeCloseTo(10 * Math.log10(2 / 3));
+    expect(bandLevel(flat(-6), 90, 250)).toBeCloseTo(-6);
+    expect(bandLevel(flat(-6), 500, 900)).toBeNull();
+  });
+  it("finds where on each surface the first reflection happens", () => {
+    const room = { ...initialContext().room, width: 4, depth: 6, height: 2.5 };
+    const at = Object.fromEntries(
+      firstReflections(room, [-1, 1, -2], [0, 1, 1]).map((b) => [b.surface, b])
+    );
+    // Equal heights: the floor is hit half way, √(10 + 4) − √10 metres later.
+    expect(at.床.place).toBe("前の壁から2.5 m、左の壁から1.5 m");
+    expect(at.床.seconds).toBeCloseTo(
+      (Math.sqrt(14) - Math.sqrt(10)) / 343.42,
+      6
+    );
+    // 1 m from the speaker and 2 m from the seat to the left wall: a third of the way.
+    expect(at.左の壁.place).toBe("前の壁から2.0 m、床から1.0 m");
+    expect(at.後ろの壁.seconds).toBeCloseTo(
+      (Math.hypot(1, 7) - Math.sqrt(10)) / 343.42,
+      6
+    );
+  });
+  it("says what was different between two measurements", () => {
     const a = result(),
       b = result();
+    expect(comparisonWarnings(a, b)).toEqual([]);
     b.context.position[0] = 0.2;
-    b.context.profile.settings.Audyssey = "off";
-    const warnings = comparisonWarnings(a, b);
-    expect(warnings.some((w) => w.includes("位置"))).toBe(true);
-    expect(warnings.some((w) => w.includes("アンプ"))).toBe(true);
-    expect(warnings.some((w) => w.includes("未確認"))).toBe(true);
+    b.context.speakerId = "FR";
+    b.context.input = {
+      deviceId: "ur12",
+      label: "UR12",
+      channel: 2,
+      channelCount: 2,
+      sampleRate: 48000,
+    };
+    const setup = (distance: number, audyssey: string) => ({
+      speakers: { FL: { distance, level: 0 } },
+      settings: { Audyssey: audyssey },
+    });
+    a.context.receiver = { setup: setup(2.5, "Reference") };
+    b.context.receiver = { setup: setup(2.7, "オフ") };
+    const found = comparisonWarnings(a, b);
+    expect(found).toContain("スピーカー: FL → FR");
+    expect(found).toContain("測定位置が違います");
+    expect(found).toContain("マイクの入力が違います");
+    expect(found).toContain("Audyssey: Reference → オフ");
+    expect(found).toContain("FLの距離: 2.5 → 2.7");
+    b.context.receiver = { notes: [] };
+    expect(comparisonWarnings(a, b).join()).toContain("片方の測定にしか");
   });
   it("recognises a subwoofer behind the seat and reports the move in a comparison", () => {
     const before = result(),
@@ -125,7 +193,7 @@ describe("measurement methodology", () => {
     expect(move([0.2, 0.3, 0.6])).toBe(true);
     // The front speaker was measured, but bass management still plays through the subwoofer.
     expect(comparisonWarnings(before, after)).toContain(
-      "サブウーファーの位置が異なります"
+      "サブウーファーの位置が違います"
     );
   });
 });
