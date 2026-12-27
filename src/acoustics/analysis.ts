@@ -187,6 +187,13 @@ export function responseDistance(a: ResponsePoint[], b: ResponsePoint[]) {
     offset,
   };
 }
+/** The band that results cover, for the axis of their charts. */
+export const bandOf = (...results: AnalysisResult[]) => {
+  const covers = results.flatMap((r) => r.response.at(-1)?.hz ?? []);
+  return Math.max(...covers) <= 500
+    ? { minHz: 15, maxHz: 500 }
+    : { minHz: 20, maxHz: 20000 };
+};
 /** Mean level of a response within a band; every point of its logarithmic grid counts the same. */
 export function bandLevel(points: ResponsePoint[], from: number, to: number) {
   const inside = points.filter((p) => p.hz >= from && p.hz <= to);

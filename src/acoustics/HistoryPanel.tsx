@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from "react";
-import { bandOf, doubtful, ResultPicker } from "./AnalysisPanel";
+import { doubtful, ResultPicker } from "./AnalysisPanel";
 import {
+  bandOf,
   comparisonWarnings,
   interpolate,
   responseDistance,

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   averageResponse,
   bandLevel,
+  bandOf,
   eqSuggestions,
   fittedTarget,
   roomModes,
@@ -27,13 +28,6 @@ import { Choice, Group, Segments, Toggle } from "./ui";
 
 const sections = ["周波数", "時間", "減衰", "情報"] as const;
 
-/** The band a result covers, for the axis of its charts. */
-export const bandOf = (...results: AnalysisResult[]) => {
-  const covers = results.flatMap((r) => r.response.at(-1)?.hz ?? []);
-  return Math.max(...covers) <= 500
-    ? { minHz: 15, maxHz: 500 }
-    : { minHz: 20, maxHz: 20000 };
-};
 /** Where a vocal microphone is no longer within its specification. */
 export const doubtful = (
   { context }: Pick<AnalysisResult, "context">,

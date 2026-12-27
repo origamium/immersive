@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { comparisonWarnings, repeatability } from "./analysis";
+import { bandOf, comparisonWarnings, repeatability } from "./analysis";
 import { ResponseChart } from "./Charts";
 import { captureWav } from "./capture";
 import { speakerName } from "./defaults";
@@ -270,6 +270,7 @@ function Repeatability({ lab, result }: { lab: Lab; result: AnalysisResult }) {
     >
       <ResponseChart
         label="繰り返しのばらつき"
+        {...bandOf(result)}
         curves={[
           {
             name: "平均 + 標準偏差",
