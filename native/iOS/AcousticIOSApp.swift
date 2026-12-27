@@ -5,18 +5,22 @@ import WebKit
 
 @main
 struct AcousticIOSApp: App {
+    @AppStorage("tab") private var tab = "acoustics"
+
     var body: some Scene {
         WindowGroup {
-            TabView {
-                Tab("音響", systemImage: "waveform") { MeasurementWebView().ignoresSafeArea(edges: .bottom).preferredColorScheme(.dark) }
-                Tab("ディスプレイ", systemImage: "tv") { DisplayLabView() }
-                Tab("機器", systemImage: "appletvremote.gen4") { DevicesView() }
+            TabView(selection: $tab) {
+                Tab("音響", systemImage: "waveform", value: "acoustics") { MeasurementWebView().ignoresSafeArea(edges: .bottom).preferredColorScheme(.dark) }
+                Tab("アンプ", systemImage: "hifireceiver", value: "receiver") { ReceiverView() }
+                Tab("ディスプレイ", systemImage: "tv", value: "display") { DisplayLabView() }
+                Tab("機器", systemImage: "appletvremote.gen4", value: "devices") { DevicesView() }
             }
             .task {
                 // `-pair <uri>` pairs at launch as a scanned code would (the simulator has no camera).
                 let args = ProcessInfo.processInfo.arguments
                 if let i = args.firstIndex(of: "-pair"), i + 1 < args.count { _ = try? LinkHub.shared.pair(uri: args[i + 1]) }
-                AvrHub.shared.resume()
+                // `-mockAVR <input>` shows the amplifier screens without a receiver.
+                if let i = args.firstIndex(of: "-mockAVR"), i + 1 < args.count { AvrHub.shared.startSimulator(input: args[i + 1]) } else { AvrHub.shared.resume() }
             }
         }
     }
