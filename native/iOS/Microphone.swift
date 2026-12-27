@@ -78,6 +78,8 @@ import UIKit
             }
         }
         try session.setActive(true)
+        // What another app was playing goes on if this fails.
+        defer { if self.engine == nil { try? session.setActive(false, options: .notifyOthersOnDeactivation) } }
         try session.setPreferredInputNumberOfChannels(min(max(channel, 1), session.maximumInputNumberOfChannels))
         let engine = AVAudioEngine(), node = engine.inputNode, format = node.outputFormat(forBus: 0)
         guard format.sampleRate == 48_000 || format.sampleRate == 44_100 else { throw TransportError.message("この入力は48 kHzで録音できません") }
@@ -90,7 +92,7 @@ import UIKit
         // The screen would otherwise lock in the middle of a run.
         UIApplication.shared.isIdleTimerDisabled = true
         let port = session.currentRoute.inputs.first
-        watch(input: port?.uid)
+        watch(engine, input: port?.uid)
         var info: [String: Any] = ["name": port.map { [$0.portName, $0.selectedDataSource.map { "（\($0.dataSourceName)）" } ?? ""].joined() } ?? "マイク",
                                    "kind": port?.portType == .builtInMic ? "builtin" : port?.portType == .usbAudio ? "usb" : "other",
                                    "channels": Int(format.channelCount), "sampleRate": format.sampleRate]
@@ -98,7 +100,7 @@ import UIKit
         return info
     }
 
-    private func watch(input uid: String?) {
+    private func watch(_ engine: AVAudioEngine, input uid: String?) {
         let center = NotificationCenter.default
         func fail(on name: Notification.Name, _ text: String, unless ignored: @escaping @MainActor () -> Bool = { false }) {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -108,6 +110,8 @@ import UIKit
         fail(on: AVAudioSession.interruptionNotification, "ほかのアプリや着信で録音が中断されました")
         fail(on: AVAudioSession.mediaServicesWereResetNotification, "iPhoneの音声機能が再起動しました")
         fail(on: AVAudioSession.routeChangeNotification, "マイクが変わりました") { AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid == uid }
+        // The engine stops by itself when the input gets another sample rate or number of channels.
+        fail(on: .AVAudioEngineConfigurationChange, "マイクの設定が変わったため録音が止まりました") { [weak engine] in engine?.isRunning == true }
         fail(on: UIApplication.didEnterBackgroundNotification, "アプリを離れたため録音を止めました")
     }
 
