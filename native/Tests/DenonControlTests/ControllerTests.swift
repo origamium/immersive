@@ -64,7 +64,7 @@ final class ControllerTests:XCTestCase {
         let full=await fake.requests;XCTAssertEqual(full,5)
         await fake.remoteCenter(30)
         let live=await controller.refreshLive(),total=await fake.requests
-        XCTAssertEqual(total-full,2);XCTAssertEqual(live.channels.first?.value,24,"the rest of the last full state stays")
+        XCTAssertEqual(total-full,2);XCTAssertEqual(live.channels.first?.value,30);XCTAssertEqual(live.sources.map(\.function),["CD"],"the rest of the last full state stays")
     }
     func testOneBrokenCommandDoesNotHideItsGroup() async throws {
         let fake=FakeAVR(),(controller,_)=try make(fake)

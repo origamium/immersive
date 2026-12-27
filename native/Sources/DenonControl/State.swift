@@ -53,7 +53,8 @@ public struct ReceiverState:Codable,Sendable {
                 case "get_all_zone_source":let s=cmd.string(key+"/source");zone.source=s.isEmpty ? nil:ReceiverSource.command(s)
                 case "get_all_zone_mute":zone.muted=v.isEmpty ? nil:v.lowercased()=="on"
                 case "get_zone_name":zone.name=v.isEmpty ? nil:v
-                default:zone.volume=Double(cmd.string(key+"/volume")).map{$0+80};zone.limit=Double(cmd.string(key+"/limit")).map{$0+80};zone.displayType=cmd.string(key+"/disptype");zone.displayValue=cmd.string(key+"/dispvalue")
+                default:let level=cmd.string(key+"/volume");zone.volume=level.hasPrefix("--") ? 0:Double(level).map{$0+80}; // "--" is silence.
+                    zone.limit=Double(cmd.string(key+"/limit")).map{$0+80};zone.displayType=cmd.string(key+"/disptype");zone.displayValue=cmd.string(key+"/dispvalue")
                 };zones[key]=zone
             }
         case "get_channel_levels":channels=cmd.nodes("chlists/ch").map{ReceiverChannel(name:$0.string("name"),active:$0.string("status")=="1",value:Int($0.string("value")),speakerType:Int($0.string("sptype")),level:$0.string("level"))}
@@ -74,7 +75,7 @@ public struct ReceiverState:Codable,Sendable {
 extension DenonClient {
     public static let statusMethods=["get_all_zone_power","get_all_zone_volume","get_all_zone_mute","get_all_zone_source","get_surround_mode","get_channel_levels","get_audio_info","get_video_info","get_input_signal","get_active_speaker","get_friendly_name","get_zone_name","get_deleted_sources","get_rename_source","get_sound_mode_list","get_audyssey","get_surround_parameter","get_audio_delay","get_bass_sync","get_tone_control"]
     /// What changes while listening. Two short requests, unlike the full state with its slow mode list.
-    public static let liveMethods=["get_all_zone_power","get_all_zone_volume","get_all_zone_mute","get_all_zone_source","get_surround_mode","get_audio_info","get_video_info","get_input_signal","get_active_speaker"]
+    public static let liveMethods=["get_all_zone_power","get_all_zone_volume","get_all_zone_mute","get_all_zone_source","get_channel_levels","get_audio_info","get_video_info","get_input_signal","get_active_speaker"]
     public func state(_ methods:[String]=statusMethods,updating previous:ReceiverState?=nil) async -> ReceiverState {
         var state=previous ?? ReceiverState();state.simulated=http.simulated
         let (replies,errors)=await read(methods)

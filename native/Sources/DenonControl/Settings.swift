@@ -156,6 +156,9 @@ public struct ReceiverSpeakerSetup: Codable, Equatable, Sendable {
     /// dB per channel from the setup menu. The trims per input (`CV`) are separate.
     public var levels: [String: Double] = [:]
 
+    /// The receiver ignores anything farther away.
+    public var longestDistance: Int { distanceInFeet ? 6000 : 1800 }
+
     public init() {}
 
     /// One change to the setup menu, in the form the receiver reports it.
@@ -175,7 +178,7 @@ public struct ReceiverSpeakerSetup: Codable, Equatable, Sendable {
                 guard ReceiverSpeakerSetup.crossoverChoices.contains(hertz) else { throw DenonError.invalid("選べないクロスオーバー周波数です") }
                 return "SSCFR\(try code(group, 3...3)) " + String(format: "%03d", hertz)
             case .distance(let channel, let hundredths):
-                guard (0...1800).contains(hundredths) else { throw DenonError.invalid("距離は0〜18 mです") }
+                guard (0...6000).contains(hundredths) else { throw DenonError.invalid("距離は0〜18 m（60 ft）です") }
                 return "SSSDE\(try code(channel, 1...3)) " + String(format: "%04d", hundredths)
             case .level(let channel, let decibels):
                 guard let token = ReceiverLevel.token(decibels) else { throw DenonError.invalid("レベルは−12〜＋12 dB、0.5 dB刻みです") }
@@ -273,6 +276,8 @@ public struct ReceiverSpeakerSetup: Codable, Equatable, Sendable {
 /// What the receiver has reported on its control port, newest value per setting.
 public struct ReceiverReport: Sendable {
     private var values: [String: String] = [:]
+    /// What has been reported since `startRound`.
+    private var fresh: Set<String> = []
     public private(set) var speakers = ReceiverSpeakerSetup()
     /// Input channels as "front/surround/.LFE", e.g. "3/2/.1". Empty without a signal.
     public private(set) var inputFormat: String?
@@ -284,6 +289,11 @@ public struct ReceiverReport: Sendable {
     /// The receiver also repeats these by itself when the signal changes.
     public static let signalQueries = ["SSINFAISFOR ?", "SSINFSIGHDR ?"]
     public static let queries = signalQueries + ReceiverSetting.all.map(\.query).reduce(into: []) { if $0.last != $1 { $0.append($1) } }
+
+    /// To be called before all settings are asked for again…
+    public mutating func startRound() { fresh = [] }
+    /// …and once the answers are in: the receiver keeps silent about what the present input or mode does not have.
+    public mutating func endRound() { values = values.filter { fresh.contains($0.key) } }
 
     private static let keys = ReceiverSetting.all.map(\.key).sorted { $0.count > $1.count }
 
@@ -306,9 +316,11 @@ public struct ReceiverReport: Sendable {
         guard let key = Self.keys.first(where: { line.hasPrefix($0) }) else { return false }
         let token = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
         let isSwitch = ["ON", "OFF"].contains(token)
-        if isSwitch { values[key + "?"] = token }
         // The number under the same key stays valid while the switch changes.
-        if !isSwitch || key != "PSDIL " { values[key] = token }
+        for name in (isSwitch ? [key + "?"] : []) + (isSwitch && key == "PSDIL " ? [] : [key]) {
+            values[name] = token
+            fresh.insert(name)
+        }
         return true
     }
 }

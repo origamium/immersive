@@ -122,6 +122,8 @@ public enum DenonCommand:Sendable,Equatable {
     /// 1 movie, 2 music, 3 game, 4 pure.
     case soundGenre(Int)
     case quickSelect(Int),setting(String),speakers(ReceiverSpeakerSetup.Change)
+    /// Zones 2 and 3 have no half steps.
+    public static func volumeStep(zone:Int)->Double {zone==1 ? 0.5:1}
     var extended:(name:String,parameter:String,value:Int)? {
         switch self {
         case .soundMode(let n):return ("SetSoundModeList","listno",n)
@@ -135,7 +137,7 @@ public enum DenonCommand:Sendable,Equatable {
         switch self {
         case .power(let z,let on):try zone(z);return z==1 ? (on ? "PWON":"PWSTANDBY"):"Z\(z)"+(on ? "ON":"OFF")
         case .mute(let z,let on):try zone(z);return (z==1 ? "MU":"Z\(z)MU")+(on ? "ON":"OFF")
-        case .volume(let z,let v):try zone(z);guard v.isFinite,(0...98).contains(v),(v*2).rounded()==v*2 else {throw DenonError.invalid("音量は0〜98、0.5刻みです")};let n=Int(v*2);return (z==1 ? "MV":"Z\(z)")+String(format:"%02d",n/2)+(n%2==0 ? "":"5")
+        case .volume(let z,let v):try zone(z);let step=Self.volumeStep(zone:z);guard v.isFinite,(0...98).contains(v),(v/step).rounded()*step==v else {throw DenonError.invalid("音量は0〜98、\(step.formatted())刻みです")};let n=Int(v*2);return (z==1 ? "MV":"Z\(z)")+String(format:"%02d",n/2)+(n%2==0 ? "":"5")
         case .volumeStep(let z,let up):try zone(z);return (z==1 ? "MV":"Z\(z)")+(up ? "UP":"DOWN")
         case .source(let z,let s):try zone(z);try text(s);return (z==1 ? "SI":"Z\(z)")+s
         case .surround(let s):try text(s);return "MS"+s

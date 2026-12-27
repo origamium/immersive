@@ -121,7 +121,8 @@ public actor ReceiverController {
     }
     private func refreshUnlocked() async -> ReceiverState {
         try? expireMeasurement()
-        let state=await client.state();current=state;checkMeasurement(state);return state
+        // What cannot be read this time keeps its last value and is listed in `errors`.
+        let state=await client.state(updating:current);current=state;checkMeasurement(state);return state
     }
     public func refresh() async -> ReceiverState {
         await acquire();defer{release()};return await refreshUnlocked()

@@ -35,6 +35,7 @@ final class ProtocolTests:XCTestCase {
     func testProtocolEncoding() throws {
         XCTAssertEqual(try DenonCommand.volume(1,45.5).wire(),"MV455")
         XCTAssertEqual(try DenonCommand.volume(3,0).wire(),"Z300")
+        XCTAssertEqual(try DenonCommand.volume(2,40).wire(),"Z240");XCTAssertThrowsError(try DenonCommand.volume(2,40.5).wire())
         XCTAssertEqual(try DenonCommand.channel("C",24).wire(),"CVC 50")
         XCTAssertEqual(try DenonCommand.channel("C",30).wire(),"CVC 53")
         XCTAssertThrowsError(try DenonCommand.volume(1,.nan).wire())
@@ -72,7 +73,8 @@ final class ProtocolTests:XCTestCase {
         for line in ["SSCFR IDV","SSCFRSBK 120","SSSDESW 0085","SSLEVSW 435"] {_ = after.apply(line)}
         XCTAssertEqual(try after.changes(to:before).map{try $0.wire()},["SSCFR ALL","SSSDESW 0300","SSLEVSW 50"])
         XCTAssertEqual(try before.changes(to:after).map{try $0.wire()},["SSCFR IDV","SSCFRSBK 120","SSSDESW 0085","SSLEVSW 435"])
-        for change in [ReceiverSpeakerSetup.Change.crossover("SBK",85),.distance("SW",1900),.level("SW",0.3),.size("SW PW",large:true)] {XCTAssertThrowsError(try change.wire())}
+        XCTAssertEqual(before.longestDistance,1800);_ = before.apply("SSSDESTP 01F");XCTAssertEqual(before.longestDistance,6000)
+        for change in [ReceiverSpeakerSetup.Change.crossover("SBK",85),.distance("SW",6100),.level("SW",0.3),.size("SW PW",large:true)] {XCTAssertThrowsError(try change.wire())}
     }
     func testCatalogAndNewlines() throws {
         XCTAssertEqual(DenonCatalog.shared.commands.count,50)
@@ -93,6 +95,7 @@ final class ProtocolTests:XCTestCase {
         var s=ReceiverState();s.apply("get_all_zone_volume",try XMLNode.parse(Data("<rx><cmd><zone1><volume>-34.5</volume></zone1></cmd></rx>".utf8)))
         XCTAssertEqual(s.zones["zone1"]?.volume,45.5)
         XCTAssertNil(s.zones["zone2"]?.volume)
+        s.apply("get_all_zone_volume",try XMLNode.parse(Data("<rx><cmd><zone1><volume>--</volume></zone1></cmd></rx>".utf8)));XCTAssertEqual(s.zones["zone1"]?.volume,0,"silence")
         let revision=s.revision;s.observedAt=Date(timeIntervalSinceNow:10);XCTAssertEqual(s.revision,revision)
     }
 }
