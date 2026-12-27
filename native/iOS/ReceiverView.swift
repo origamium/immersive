@@ -388,24 +388,12 @@ private struct ChannelLevelView: View {
 
 private struct SpeakerSetupView: View {
     @ObservedObject private var avr = AvrHub.shared
-    @State private var restoring = false
-    @State private var backup: AvrHub.SpeakerBackup?
-
-    private func time(_ backup: AvrHub.SpeakerBackup) -> String { backup.date.formatted(date: .abbreviated, time: .shortened) }
 
     var body: some View {
         let setup = avr.report.speakers, groups = setup.installed
         ControlPortContent(ready: !groups.isEmpty) {
             Form {
-                if !avr.earlierSpeakers.isEmpty {
-                    Section {
-                        Menu("以前の構成に戻す") {
-                            ForEach(avr.earlierSpeakers, id: \.date) { earlier in Button("\(time(earlier))より前") { backup = earlier; restoring = true } }
-                        }
-                    } footer: {
-                        Text("このアプリで変更する前の構成です。")
-                    }
-                }
+                if !avr.earlierSpeakers.isEmpty { Section { NavigationLink("以前の構成") { EarlierSpeakersView() } } }
                 Section {
                     Toggle("すべて同じクロスオーバー", isOn: Binding(get: { setup.usesSharedCrossover }, set: { avr.change([.sharedCrossover($0)]) }))
                     if setup.usesSharedCrossover, let hertz = setup.sharedCrossover { CrossoverPicker(group: "ALL", hertz: hertz) }
@@ -434,10 +422,44 @@ private struct SpeakerSetupView: View {
         }
         .navigationTitle("スピーカーの構成")
         .toolbar { if avr.writingSpeakers { ProgressView() } }
-        .confirmationDialog("スピーカーの構成を以前の状態に戻しますか？", isPresented: $restoring, titleVisibility: .visible, presenting: backup) { backup in
-            Button("戻す") { avr.restoreSpeakers(backup) }
-        } message: { backup in
-            Text("\(setup.changes(to: backup.setup).count)か所を、\(time(backup))に変更する前の値にします。いまの構成にも、あとで戻せます。")
+    }
+}
+
+/// The setups that changes made in this app have replaced.
+private struct EarlierSpeakersView: View {
+    @ObservedObject private var avr = AvrHub.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(avr.earlierSpeakers, id: \.date) { backup in
+                    EarlierSpeakersRow(backup: backup, differences: avr.report.speakers.changes(to: backup.setup).count) { avr.restoreSpeakers(backup); dismiss() }
+                }
+            } footer: {
+                Text("このアプリで変更する前の構成です。")
+            }
+        }
+        .navigationTitle("以前の構成")
+    }
+}
+
+/// Has its own dialog, which then points at this row.
+private struct EarlierSpeakersRow: View {
+    let backup: AvrHub.SpeakerBackup
+    let differences: Int
+    let restore: () -> Void
+    @State private var asking = false
+
+    var body: some View {
+        Button { asking = true } label: {
+            LabeledContent("\(backup.date.formatted(date: .abbreviated, time: .shortened))より前", value: "\(differences)か所の違い")
+        }
+        .foregroundStyle(.primary)
+        .confirmationDialog("この構成に戻しますか？", isPresented: $asking, titleVisibility: .visible) {
+            Button("戻す", action: restore)
+        } message: {
+            Text("いまの構成も残るので、あとで元に戻せます。")
         }
     }
 }
