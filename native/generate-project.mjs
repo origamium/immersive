@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 const team = process.env.DEVELOPMENT_TEAM ? ` DEVELOPMENT_TEAM = ${process.env.DEVELOPMENT_TEAM};` : '';
 // Optional: without it the Apple TV plays height channels only as part of a 7.1 mix.
 const carrier = existsSync(fileURLToPath(new URL('./AppleTV/silent-atmos.mp4', import.meta.url)));
+// The app only uses what AVKit adds to UIWindow. The linker sees no use in that and leaves the framework out, and the call crashes.
+const linked = ' OTHER_LDFLAGS = ("-framework", AVKit);';
 const root = fileURLToPath(new URL('./AppleTV/AcousticTV.xcodeproj/', import.meta.url));
 mkdirSync(root, { recursive: true });
 writeFileSync(`${root}/project.pbxproj`, `// !$*UTF8*$!
@@ -22,8 +24,8 @@ A00000000000000000000009 = {isa = PBXBuildFile; fileRef = A000000000000000000000
 A00000000000000000000010 = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TVOS_DEPLOYMENT_TARGET = 27.0;}; name = Debug;};
 A00000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_MODULES = YES; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TVOS_DEPLOYMENT_TARGET = 27.0;}; name = Release;};
 A00000000000000000000012 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000013,A00000000000000000000014); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
-A00000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic;${team} GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; PRODUCT_BUNDLE_IDENTIFIER = app.immersive.acoustic.tv; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "appletvos appletvsimulator"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; TARGETED_DEVICE_FAMILY = 3;}; name = Debug;};
-A00000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic;${team} GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist; PRODUCT_BUNDLE_IDENTIFIER = app.immersive.acoustic.tv; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "appletvos appletvsimulator"; TARGETED_DEVICE_FAMILY = 3;}; name = Release;};
+A00000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic;${team} GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist;${linked} PRODUCT_BUNDLE_IDENTIFIER = app.immersive.acoustic.tv; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "appletvos appletvsimulator"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; TARGETED_DEVICE_FAMILY = 3;}; name = Debug;};
+A00000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic;${team} GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist;${linked} PRODUCT_BUNDLE_IDENTIFIER = app.immersive.acoustic.tv; PRODUCT_NAME = "$(TARGET_NAME)"; SUPPORTED_PLATFORMS = "appletvos appletvsimulator"; TARGETED_DEVICE_FAMILY = 3;}; name = Release;};
 A00000000000000000000015 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000009,A00000000000000000000019); runOnlyForDeploymentPostprocessing = 0;};
 A00000000000000000000016 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000022,A00000000000000000000024); runOnlyForDeploymentPostprocessing = 0;};
 A00000000000000000000017 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (${carrier ? 'A00000000000000000000026' : ''}); runOnlyForDeploymentPostprocessing = 0;};
