@@ -6,7 +6,12 @@ public struct ReceiverZone:Codable,Sendable {
     public var power:String?;public var volume:Double?;public var limit:Double?;public var muted:Bool?;public var source:String?;public var name:String?;public var displayType:String?;public var displayValue:String?
 }
 public struct ReceiverChannel:Codable,Sendable {public let name:String;public let active:Bool;public let value:Int?;public let speakerType:Int?;public var level:String?}
-public struct ReceiverSource:Codable,Sendable {public let name:String;public let function:String;public let enabled:Bool;public var displayName:String?}
+public struct ReceiverSource:Codable,Sendable {
+    /// `function` is the command name: what the receiver reports as the current input and takes after "SI".
+    public let name:String;public let function:String;public let enabled:Bool;public var displayName:String?
+    /// The input lists carry display names, which "SI" ignores.
+    static func command(_ name:String)->String {["CBL/SAT":"SAT/CBL","Blu-ray":"BD","Media Player":"MPLAY","NETWORK":"NET","TV AUDIO":"TV","Bluetooth":"BT"][name] ?? name}
+}
 public struct ReceiverMode:Codable,Sendable {public let name:String;public let selected:Bool;public var number:Int?}
 public struct ReceiverIndicator:Codable,Sendable {public let name:String;public let control:Int?}
 public struct ReceiverState:Codable,Sendable {
@@ -45,14 +50,14 @@ public struct ReceiverState:Codable,Sendable {
                 let v=cmd.string(key)
                 switch method {
                 case "get_all_zone_power":zone.power=v.isEmpty ? nil:(v=="OFF" ? "STANDBY":v)
-                case "get_all_zone_source":let s=cmd.string(key+"/source");zone.source=s.isEmpty ? nil:s
+                case "get_all_zone_source":let s=cmd.string(key+"/source");zone.source=s.isEmpty ? nil:ReceiverSource.command(s)
                 case "get_all_zone_mute":zone.muted=v.isEmpty ? nil:v.lowercased()=="on"
                 case "get_zone_name":zone.name=v.isEmpty ? nil:v
                 default:zone.volume=Double(cmd.string(key+"/volume")).map{$0+80};zone.limit=Double(cmd.string(key+"/limit")).map{$0+80};zone.displayType=cmd.string(key+"/disptype");zone.displayValue=cmd.string(key+"/dispvalue")
                 };zones[key]=zone
             }
         case "get_channel_levels":channels=cmd.nodes("chlists/ch").map{ReceiverChannel(name:$0.string("name"),active:$0.string("status")=="1",value:Int($0.string("value")),speakerType:Int($0.string("sptype")),level:$0.string("level"))}
-        case "get_deleted_sources":sources=cmd.nodes("functiondelete/list").map{ReceiverSource(name:$0.string("name"),function:$0.string("FuncName"),enabled:$0.string("use")=="1")}
+        case "get_deleted_sources":sources=cmd.nodes("functiondelete/list").map{ReceiverSource(name:$0.string("name"),function:ReceiverSource.command($0.string("FuncName")),enabled:$0.string("use")=="1")}
         case "get_rename_source":
             let rename=Dictionary(cmd.nodes("functionrename/list").map{($0.string("name"),$0.string("rename"))},uniquingKeysWith:{$1})
             sources=sources.map {var source=$0;source.displayName=rename[source.name];return source}
