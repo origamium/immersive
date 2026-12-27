@@ -90,6 +90,12 @@ private final class FaultyLines: DenonLines, @unchecked Sendable {
         hub.set(equalizer, "OFF")
         XCTAssertEqual(hub.token(equalizer), "OFF")
         try await wait { hub.report[equalizer] == "OFF" }
+        let timer = try setting("スリープタイマー")
+        hub.set(timer, "060")
+        try await Task.sleep(for: .milliseconds(900))
+        try await avr.command("SLP059")
+        try await wait { hub.token(timer) == "059" }
+        XCTAssertNil(hub.failure)
         lines.ignore("PSCINEMA EQ.")
         hub.set(cinema, "ON")
         XCTAssertEqual(hub.token(cinema), "ON")

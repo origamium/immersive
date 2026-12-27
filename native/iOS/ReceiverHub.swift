@@ -316,9 +316,10 @@ import SwiftUI
 
     func token(_ setting: ReceiverSetting) -> String? { chosen[setting.id] ?? report[setting] }
 
-    /// Shows the value at once and goes back to the old one unless the receiver confirms it.
+    /// Shows the value at once, and after a moment what the receiver reports.
     func set(_ setting: ReceiverSetting, _ token: String) {
         guard let controller, let lines, let line = setting.wire(token) else { return }
+        let before = report[setting]
         chosen[setting.id] = token
         Task {
             do {
@@ -328,7 +329,8 @@ import SwiftUI
                 await lines.ask([setting.query])
                 try? await Task.sleep(for: .milliseconds(700))
                 guard chosen[setting.id] == token else { return }
-                if session == .open, report[setting] != token { failure = "「\(setting.title)」は、いまの入力やサウンドモードでは変更できません。" }
+                // Any other value is progress: the sleep timer already counts down.
+                if session == .open, before != token, report[setting] == before { failure = "「\(setting.title)」は、いまの入力やサウンドモードでは変更できません。" }
             } catch {
                 failure = error.localizedDescription
             }
