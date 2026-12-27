@@ -35,6 +35,13 @@ export async function tuneSubwoofer(options: {
     before = setup.speakers.SW?.distance;
   if (before === undefined)
     throw new Error("AVアンプからサブウーファーの距離を読めませんでした");
+  // The receiver takes no distances that are 6 m or more apart.
+  const others = Object.entries(setup.speakers).flatMap(([name, s]) =>
+      name === "SW" || s.distance === undefined ? [] : [s.distance]
+    ),
+    nearest = Math.max(0, Math.max(...others) - 5.99),
+    farthest = Math.min(18, Math.min(...others) + 5.99),
+    possible = (d: number) => d >= nearest && d <= farthest;
   // A loudspeaker that gets the full range still meets the subwoofer's LFE filter near here.
   const crossover = setup.speakers[options.speaker]?.crossover ?? 80;
   const asset = await makeSignal({
@@ -69,7 +76,7 @@ export async function tuneSubwoofer(options: {
     const points: TuningPoint[] = [];
     const listen = async (wanted: number) => {
       const distance = Math.round(wanted * 100) / 100;
-      if (distance < 0 || distance > 18) return;
+      if (!possible(distance)) return;
       signal.throwIfAborted();
       changed = true;
       await applyReceiverSetup({ distances: { SW: distance } });
@@ -91,7 +98,7 @@ export async function tuneSubwoofer(options: {
       options.onPoint(point);
     };
     const best = () => points.reduce((a, b) => (b.db > a.db ? b : a));
-    const first = coarse(before).filter((d) => d >= 0 && d <= 18);
+    const first = coarse(before).filter(possible);
     options.onStart({ crossover, current: before, total: first.length + 6 });
     for (const d of first) await listen(d);
     for (const d of fine(best().distance)) await listen(d);

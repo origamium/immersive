@@ -5,7 +5,7 @@ import { tuneSubwoofer } from "./tuning";
 
 const rate = 48000;
 /** What the simulated receiver holds, and the distance at which both loudspeakers are in phase. */
-let distance: number, applied: number[], ideal: number;
+let distance: number, applied: number[], ideal: number, front: number;
 /** Periodic noise around 80 Hz from the front loudspeaker, and the same from a subwoofer that is off by some metres. */
 function sound(from: number, length: number) {
   const samples = new Float32Array(length);
@@ -51,6 +51,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   distance = 3;
   ideal = 4.13;
+  front = 2.5;
   applied = [];
   vi.mocked(native).mockImplementation((async (
     op: string,
@@ -58,7 +59,7 @@ beforeEach(() => {
   ) => {
     if (op === "avr.setup")
       return {
-        speakers: { SW: { distance }, FL: { distance: 2.5, crossover: 80 } },
+        speakers: { SW: { distance }, FL: { distance: front, crossover: 80 } },
         settings: {},
       };
     if (op === "stimulus.make") return { id: "noise" };
@@ -96,6 +97,17 @@ describe("subwoofer distance", () => {
       total: 19,
     });
     expect(input.onPoint).toHaveBeenCalledTimes(19);
+  });
+
+  it("tries no distance that the receiver would refuse", async () => {
+    distance = 6;
+    ideal = 7.5;
+    front = 1;
+    const run = tuneSubwoofer(options(new AbortController().signal));
+    await vi.runAllTimersAsync();
+    const { best } = await run;
+    expect(Math.max(...applied)).toBeLessThan(7);
+    expect(best.distance).toBeGreaterThan(6.6);
   });
 
   it("puts the old distance back when it is stopped", async () => {
