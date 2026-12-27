@@ -348,6 +348,7 @@ struct TVView: View {
                 Text(model.status).foregroundStyle(.secondary)
                 Spacer()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let qr = model.pairingQR {
                 VStack(spacing: 16) {
                     Image(uiImage: qr).interpolation(.none).resizable().frame(width: 360, height: 360)
