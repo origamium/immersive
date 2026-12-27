@@ -4,17 +4,15 @@ import {
   analyzeAmbient,
   analyzeImpulse,
   analyzeSweep,
-  convolve,
   decayFit,
-  fft,
   frequencyResponse,
   generateStimulus,
   recoverImpulse,
   type SweepConfig,
   sincSample,
   stimulusParts,
-  transform,
 } from "./dsp";
+import { convolve, fft, transform } from "./fft";
 import { analyzeLocalCapture, readCaptureSamples } from "./localAnalysis";
 import type { LocalCapture } from "./types";
 
