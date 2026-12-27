@@ -1,3 +1,4 @@
+import AcousticCore
 import AcousticTransport
 import DisplayCore
 import UIKit
@@ -39,20 +40,21 @@ import WebKit
             guard let profile = body["mediaProfile"] as? String else { throw TransportError.message("音源形式を指定してください") }
             let url = try await pick(from: webView)
             return try JSON.object(try store.add(url, mediaProfile: profile, context: JSONValue(any: body["context"])))
-        case "stimulus.addBundled":
-            guard let filename = body["filename"] as? String, !filename.contains("/"), let profile = body["mediaProfile"] as? String,
-                  let url = Bundle.main.url(forResource: filename, withExtension: nil, subdirectory: "dist/stimuli") else {
-                throw TransportError.message("標準の素材がアプリにありません")
-            }
-            return try JSON.object(try store.add(url, mediaProfile: profile, context: JSONValue(any: body["context"])))
-        case "stimulus.validate":
-            guard let id = body["id"] as? String else { throw TransportError.message("素材を指定してください") }
-            return try JSON.object(try store.validate(id, evidence: body["evidence"] as? [String: Any] ?? [:]))
+        case "stimulus.make":
+            guard let format = (body["format"] as? String).flatMap(StimulusFile.Format.init), let speaker = body["speaker"] as? String,
+                  let signal = StimulusFile.Signal(rawValue: body["signal"] as? String ?? "sweep") else { throw TransportError.message("テスト信号の指定が不正です") }
+            let sweep = dictionary(body["sweep"]), standard = SweepConfiguration()
+            func number(_ key: String, _ fallback: Double) -> Double { sweep[key] as? Double ?? fallback }
+            return ["id": try await store.make(StimulusFile(speaker: speaker, format: format, signal: signal, reference: body["reference"] as? String, sweep: SweepConfiguration(
+                sampleRate: number("sampleRate", standard.sampleRate), sweepSeconds: number("sweepSeconds", standard.sweepSeconds),
+                startHz: number("startHz", standard.startHz), endHz: number("endHz", standard.endHz), amplitudeDBFS: number("amplitudeDBFS", standard.amplitudeDBFS))))]
+        case "stimulus.remove":
+            try store.remove(body["id"] as? String ?? "")
+            return true
         case "stimulus.push":
-            guard let id = body["id"] as? String, let endpoint = body["endpoint"] as? String,
-                  let record = store.all().first(where: { $0.id == id }) else { throw TransportError.message("素材が見つかりません") }
-            try await hub.push(record, to: endpoint)
-            return ["present": true]
+            guard let id = body["id"] as? String, let endpoint = body["endpoint"] as? String else { throw TransportError.message("素材と再生先を指定してください") }
+            try await hub.push(id, to: endpoint)
+            return true
         case "avr.available":
             return AvrHub.shared.reachable
         case "avr.request":

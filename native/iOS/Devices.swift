@@ -1,4 +1,5 @@
 import AVFoundation
+import AcousticCore
 import AcousticTransport
 import CryptoKit
 import DisplayCore
@@ -74,27 +75,26 @@ import UniformTypeIdentifiers
         return client
     }
 
-    /// Sends a stored stimulus to an Apple TV unless it already has it.
-    func push(_ record: StimulusRecord, to id: String, progress: @escaping (Double) -> Void = { _ in }) async throws {
-        if try await request(id, "asset.has", ["sha256": record.id])["present"] as? Bool == true { return }
-        let url = try StimulusStore.shared.file(record)
+    /// Sends a test signal to an Apple TV unless it already has it.
+    func push(_ sha: String, to id: String) async throws {
+        if try await request(id, "asset.has", ["sha256": sha])["present"] as? Bool == true { return }
+        let url = try StimulusStore.shared.file(sha)
         let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
-        if try await request(id, "asset.begin", ["sha256": record.id, "bytes": size, "filename": record.filename])["present"] as? Bool == true { return }
+        if try await request(id, "asset.begin", ["sha256": sha, "bytes": size, "filename": url.lastPathComponent])["present"] as? Bool == true { return }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var offset = 0
         while let chunk = try handle.read(upToCount: 1024 * 1024), !chunk.isEmpty {
-            _ = try await request(id, "asset.chunk", ["sha256": record.id, "offset": offset, "data": chunk.base64EncodedString()])
+            _ = try await request(id, "asset.chunk", ["sha256": sha, "offset": offset, "data": chunk.base64EncodedString()])
             offset += chunk.count
-            progress(Double(offset) / Double(max(size, 1)))
         }
-        _ = try await request(id, "asset.end", ["sha256": record.id], timeout: 120)
+        _ = try await request(id, "asset.end", ["sha256": sha], timeout: 120)
     }
 }
 
 // MARK: - Stimuli
 
-/// A test media file for the Apple TV, kept on the iPhone. `id` is its SHA-256.
+/// A media file the owner brought in, kept on the iPhone. `id` is its SHA-256.
 struct StimulusRecord: Codable, Identifiable, Equatable {
     var id: String
     var filename: String
@@ -103,79 +103,81 @@ struct StimulusRecord: Codable, Identifiable, Equatable {
     var createdAt: Date
     /// Measurement context the file was made for (speaker, sweep profile, timing reference).
     var context: JSONValue
-    var channelMappingVerified: Bool
-    var validation: JSONValue?
 }
 
 @MainActor final class StimulusStore {
     static let shared = StimulusStore()
     static let extensions = ["mp4", "m4a", "mov", "ec3"]
+    /// Files made in this session by SHA-256. They are only a cache: the same request gives the same audio again.
+    private var made: [String: URL] = [:]
 
-    private var directory: URL {
-        get throws {
-            let url = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                .appendingPathComponent("Stimuli", isDirectory: true)
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            return url
-        }
+    private func folder(_ base: FileManager.SearchPathDirectory, _ name: String) throws -> URL {
+        let url = try FileManager.default.url(for: base, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 
     func all() -> [StimulusRecord] {
-        guard let url = try? directory.appendingPathComponent("index.json"), let data = try? Data(contentsOf: url) else { return [] }
+        guard let url = try? folder(.applicationSupportDirectory, "Stimuli").appendingPathComponent("index.json"), let data = try? Data(contentsOf: url) else { return [] }
         return (try? JSON.decoder.decode([StimulusRecord].self, from: data)) ?? []
     }
 
-    func file(_ record: StimulusRecord) throws -> URL {
-        let url = try directory.appendingPathComponent("\(record.id).\(URL(fileURLWithPath: record.filename).pathExtension.lowercased())")
+    func file(_ sha: String) throws -> URL {
+        if let url = made[sha], FileManager.default.fileExists(atPath: url.path) { return url }
+        guard let record = all().first(where: { $0.id == sha }) else { throw TransportError.message("素材が見つかりません") }
+        let url = try folder(.applicationSupportDirectory, "Stimuli").appendingPathComponent("\(sha).\(URL(fileURLWithPath: record.filename).pathExtension.lowercased())")
         guard FileManager.default.fileExists(atPath: url.path) else { throw TransportError.message("素材ファイルがありません") }
         return url
     }
 
-    /// Copies a picked file into the store. Registration is the owner's declaration; validation comes later.
+    /// Writes a test signal and returns its SHA-256.
+    func make(_ signal: StimulusFile) async throws -> String {
+        let s = signal.sweep
+        let recipe = [signal.signal.rawValue, signal.speaker, signal.reference, signal.format.rawValue] + [s.sampleRate, s.sweepSeconds, s.startHz, s.endHz, s.amplitudeDBFS].map { "\($0)" }
+        let folder = try folder(.cachesDirectory, "TestSignals-1"), url = folder.appendingPathComponent(recipe.joined(separator: "_") + ".mp4")
+        let sha = try await Task.detached(priority: .userInitiated) {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                let draft = folder.appendingPathComponent(UUID().uuidString + ".mp4")
+                try signal.write(to: draft)
+                try FileManager.default.moveItem(at: draft, to: url)
+            }
+            return try Self.sha256(url)
+        }.value
+        made[sha] = url
+        return sha
+    }
+
+    private nonisolated static func sha256(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Copies a picked file into the store.
     func add(_ source: URL, mediaProfile: String, context: JSONValue) throws -> StimulusRecord {
         let ext = source.pathExtension.lowercased()
         guard Self.extensions.contains(ext) else { throw TransportError.message("MP4 / M4A / MOV / EC3 を選んでください") }
-        guard ["stereo", "multiCh", "dolbyAtmos"].contains(mediaProfile) else { throw TransportError.message("音源形式が不正です") }
+        guard StimulusFile.Format(rawValue: mediaProfile) != nil else { throw TransportError.message("音源形式が不正です") }
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let size = try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int ?? 0
         guard size > 0, size <= 512 * 1024 * 1024 else { throw TransportError.message("ファイルは512 MiB以下にしてください") }
-        let handle = try FileHandle(forReadingFrom: source)
-        defer { try? handle.close() }
-        var hash = SHA256()
-        while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty { hash.update(data: chunk) }
-        let sha = hash.finalize().map { String(format: "%02x", $0) }.joined()
-        let target = try directory.appendingPathComponent("\(sha).\(ext)")
+        let sha = try Self.sha256(source), folder = try folder(.applicationSupportDirectory, "Stimuli"), target = folder.appendingPathComponent("\(sha).\(ext)")
         if !FileManager.default.fileExists(atPath: target.path) { try FileManager.default.copyItem(at: source, to: target) }
-        let record = StimulusRecord(id: sha, filename: source.lastPathComponent, bytes: size, mediaProfile: mediaProfile, createdAt: Date(),
-                                    context: context, channelMappingVerified: false, validation: nil)
+        let record = StimulusRecord(id: sha, filename: source.lastPathComponent, bytes: size, mediaProfile: mediaProfile, createdAt: Date(), context: context)
         try save(all().filter { $0.id != sha } + [record])
         return record
     }
 
-    /// Records how the channel mapping and route were checked. Mirrors the evidence the TV requires before normal measurement.
-    func validate(_ id: String, evidence: [String: Any]) throws -> StimulusRecord {
-        guard var record = all().first(where: { $0.id == id }) else { throw TransportError.message("素材が見つかりません") }
-        guard evidence["speakers"] is [String], (evidence["method"] as? String ?? "").count >= 20,
-              (evidence["route"] as? String ?? "").count >= 5, evidence["markersVerified"] as? Bool == true else {
-            throw TransportError.message("チャンネル割当て・経路・マーカーの確認内容を記録してください")
-        }
-        var stamped = evidence
-        stamped["validatedAt"] = ISO8601DateFormatter().string(from: Date())
-        record.validation = JSONValue(any: stamped)
-        record.channelMappingVerified = true
-        try save(all().map { $0.id == id ? record : $0 })
-        return record
-    }
-
-    func remove(_ id: String) throws {
-        let list = all()
-        if let record = list.first(where: { $0.id == id }), let url = try? file(record) { try? FileManager.default.removeItem(at: url) }
-        try save(list.filter { $0.id != id })
+    func remove(_ sha: String) throws {
+        if let url = try? file(sha) { try? FileManager.default.removeItem(at: url) }
+        try save(all().filter { $0.id != sha })
     }
 
     private func save(_ records: [StimulusRecord]) throws {
-        try JSON.encoder.encode(records).write(to: directory.appendingPathComponent("index.json"), options: [.atomic, .completeFileProtection])
+        try JSON.encoder.encode(records).write(to: folder(.applicationSupportDirectory, "Stimuli").appendingPathComponent("index.json"), options: [.atomic, .completeFileProtection])
     }
 }
 
