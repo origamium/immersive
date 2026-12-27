@@ -9,7 +9,7 @@
   - アンプ: AVアンプの操作と、届いている信号の表示。ネイティブの画面。
   - ディスプレイ: Display Lab（[docs/display-lab](display-lab/design.md)）。
   - 機器: Apple TVのペアリング（TVの画面のQRを読み取る）、AVアンプへの接続。
-- 同梱のReact画面（`src/acoustics`）: 測定の手順、解析、調整、ライブ、履歴、設定。マイク、Apple TV、テスト信号、アンプは、ネイティブのブリッジ（`window.webkit.messageHandlers.acousticLab`、`src/acoustics/native.ts`）で使う。ブリッジは同梱ページからの呼び出しだけに答える。解析はWeb Workerで行う。`/visualizer`は3Dスピーカー配置の別画面。
+- 同梱のReact画面（`src/acoustics`）: 測定の手順、解析、調整、ライブ、履歴、設定。マイク、Apple TV、テスト信号、アンプは、ネイティブのブリッジ（`window.webkit.messageHandlers.acousticLab`、`src/acoustics/native.ts`）で使う。ブリッジは同梱ページからの呼び出しだけに答える。解析はWeb Workerで行う。3Dの表示も含めて、外部から読み込むものはない。色は端末の外観（ライト・ダーク）に合わせる。
 - ブラウザーで開いた場合はブリッジがないので、読み込んだデータの解析と比較だけができる。
 - tvOS SwiftUI: ペアリングしたiPhoneから操作される再生端末。受け取った測定音をAVPlayerで再生し、Display Labのパターンを描画する。保存するのはペアリングの鍵だけで、測定音は一時領域に置き、接続が切れたら消す。
 - Mac: AVアンプのループバックAPI、HomeKit、CLI（機器の診断、IRの解析、ネイティブ録音）。測定には関わらない。
