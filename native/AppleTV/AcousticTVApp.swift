@@ -273,7 +273,7 @@ import SwiftUI
         preparedUntil = Date().addingTimeInterval(25)
         status = "再生を待っています"
         return ["ready": true, "duration": duration, "atmosCarrier": carrier != nil,
-                "output": ["name": audio.currentRoute.outputs.map(\.portName).joined(separator: ", "), "hdmi": hdmi, "channels": audio.outputNumberOfChannels, "sampleRate": audio.sampleRate]]
+                "output": ["name": audio.currentRoute.outputs.map(\.portName).joined(separator: ", "), "hdmi": hdmi, "channels": audio.maximumOutputNumberOfChannels, "sampleRate": audio.sampleRate]]
     }
 
     private func asset(_ sha: String) -> URL? {
