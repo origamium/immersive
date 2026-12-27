@@ -5,11 +5,14 @@ actor FakeAVR:DenonHTTP {
     var volume=40.0, center=24
     var muted=false, drop=false
     var writes:[String]=[]
-    var concurrent=0, maximum=0
+    var concurrent=0, maximum=0, requests=0
+    /// A command the receiver answers with an error, which spoils the whole group it is in.
+    var broken:String?
+    func fail(_ command:String?) {broken=command}
     func loseNextReply() {drop=true}
     func remoteCenter(_ value:Int) {center=value}
     func request(port:Int,path:String,body:Data?) async throws -> Data {
-        concurrent+=1;maximum=max(maximum,concurrent);defer{concurrent-=1}
+        requests+=1;concurrent+=1;maximum=max(maximum,concurrent);defer{concurrent-=1}
         try await Task.sleep(for:.milliseconds(1))
         if path.contains("formiPhoneAppDirect") {
             let wire=String(path.split(separator:"?",maxSplits:1)[1]).removingPercentEncoding!
@@ -21,7 +24,10 @@ actor FakeAVR:DenonHTTP {
             if drop {drop=false;throw URLError(.networkConnectionLost)}
             return Data()
         }
-        let query=String(decoding:body ?? Data(),as:UTF8.self)
+        if let broken,String(decoding:body ?? Data(),as:UTF8.self).contains(broken+"<") {return Data("<rx><error>3</error></rx>".utf8)}
+        return MockAVR.reply(to:try XMLNode.parse(body ?? Data()),content)
+    }
+    private func content(_ query:String)->String {
         let content:String
         if query.contains("GetAllZoneVolume") {content=(1...3).map{"<zone\($0)><volume>\(volume-80)</volume><limit>18</limit></zone\($0)>"}.joined()}
         else if query.contains("GetAllZonePowerStatus") {content="<zone1>ON</zone1><zone2>STANDBY</zone2><zone3>STANDBY</zone3>"}
@@ -29,8 +35,8 @@ actor FakeAVR:DenonHTTP {
         else if query.contains("GetChLevel") {content="<chlists><ch><name>C</name><status>1</status><value>\(center)</value><sptype>0</sptype></ch></chlists>"}
         else if query.contains("GetDeletedSource") {content="<functiondelete><list><name>CD</name><FuncName>CD</FuncName><use>1</use></list></functiondelete>"}
         else if query.contains("GetAllZoneSource") {content="<zone1><source>CD</source></zone1>"}
-        else {content="<list><param name=\"test\" control=\"0\">stable</param></list>"}
-        return Data("<rx><cmd>\(content)</cmd></rx>".utf8)
+        else {content="<param name=\"test\" control=\"0\">stable</param>"}
+        return content
     }
 }
 final class ControllerTests:XCTestCase {
@@ -50,6 +56,58 @@ final class ControllerTests:XCTestCase {
         let restored=try ReceiverController(client:DenonClient(http:fake),journalURL:url)
         let prior=try await restored.execute(operation);XCTAssertEqual(prior.status,"succeeded")
         let writes=await fake.writes;XCTAssertEqual(writes,["MVUP"])
+    }
+    func testFullStateNeedsFiveRequestsAndLiveStateTwo() async throws {
+        let fake=FakeAVR(),(controller,_)=try make(fake)
+        let state=await controller.refresh()
+        XCTAssertTrue(state.errors.isEmpty,"\(state.errors)");XCTAssertEqual(state.zones["zone1"]?.volume,40);XCTAssertEqual(state.channels.first?.value,24)
+        let full=await fake.requests;XCTAssertEqual(full,5)
+        await fake.remoteCenter(30)
+        let live=await controller.refreshLive(),total=await fake.requests
+        XCTAssertEqual(total-full,2);XCTAssertEqual(live.channels.first?.value,24,"the rest of the last full state stays")
+    }
+    func testOneBrokenCommandDoesNotHideItsGroup() async throws {
+        let fake=FakeAVR(),(controller,_)=try make(fake)
+        await fake.fail("GetAllZoneMuteStatus")
+        let state=await controller.refresh()
+        XCTAssertEqual(Array(state.errors.keys),["get_all_zone_mute"]);XCTAssertEqual(state.zones["zone1"]?.volume,40)
+        await fake.fail(nil)
+        let recovered=await controller.refresh();XCTAssertTrue(recovered.errors.isEmpty);XCTAssertEqual(recovered.zones["zone1"]?.muted,false)
+    }
+    func testDirectControlIsLimitedAndBlockedWhileMeasuring() async throws {
+        let fake=FakeAVR(),(controller,_)=try make(fake)
+        let state=await controller.refresh()
+        try await controller.control(.volume(1,45))
+        do {try await controller.control(.volume(1,98.5));XCTFail("invalid volume sent")}catch{}
+        _ = try await controller.beginMeasurement(id:UUID(),expectedRevision:state.revision)
+        for command in [DenonCommand.volume(1,30),.setting("PSDYNEQ OFF"),.speakers(.distance("SW",250)),.soundMode(1),.mute(1,false),.power(1,true)] {
+            do {try await controller.control(command);XCTFail("\(command) sent while measuring")}catch{}
+        }
+        try await controller.control(.mute(1,true))
+        let writes=await fake.writes,interrupted=await controller.measurementStatus()?.interrupted
+        XCTAssertEqual(writes,["MV45","MUON"]);XCTAssertEqual(interrupted,true)
+    }
+    func testListedModeIsPickedByNumber() async throws {
+        let mock=MockAVR(source:"BD"),controller=try ReceiverController(client:DenonClient(http:mock),journalURL:FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("journal.json"))
+        let state=await controller.refresh()
+        XCTAssertEqual(state.zones["zone1"]?.source,"BD");XCTAssertEqual(state.sources.first{$0.name=="Media Player"}?.function,"MPLAY")
+        let outcome=try await controller.execute(ReceiverOperation(expectedRevision:state.revision,kind:"surround",name:"Multi Ch Stereo"))
+        XCTAssertEqual(outcome.status,"succeeded");XCTAssertEqual(outcome.state?.surround,"Multi Ch Stereo")
+    }
+    func testControlPortReportsEverySettingAndChange() async throws {
+        actor Box {var report=ReceiverReport();func add(_ line:String) {report.apply(line)}}
+        let mock=MockAVR(source:"MPLAY"),lines=MockLines(mock),box=Box(),controller=try ReceiverController(client:DenonClient(http:mock),journalURL:FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("journal.json"))
+        let (stream,feed)=AsyncStream<String>.makeStream()
+        await lines.open(onLine:{feed.yield($0)},onClose:{})
+        await lines.ask(ReceiverReport.queries+ReceiverSpeakerSetup.queries)
+        try await controller.control(.setting("PSBAS 52"))
+        try await controller.control(.speakers(.crossover("ALL",100)))
+        feed.finish();for await line in stream {await box.add(line)}
+        let report=await box.report
+        for setting in ReceiverSetting.all {XCTAssertNotNil(report[setting].flatMap(setting.wire),setting.title)}
+        XCTAssertEqual(report[ReceiverSetting.all.first{$0.key=="PSBAS "}!],"52");XCTAssertEqual(report.dialogEnabled,false);XCTAssertEqual(report.inputFormat,"3/2/.1");XCTAssertEqual(report.inputHDR,"Dolby Vision")
+        XCTAssertEqual(report.speakers.crossovers["FRO"],80);XCTAssertEqual(report.speakers.sharedCrossover,100)
+        XCTAssertEqual(report.speakers.installed.map(\.code),["FRO","CEN","SUA","SBK","FRH","TPM","RHE","SWF"]);XCTAssertEqual(report.speakers.installed.last?.channels,["SW"])
     }
     func testUnknownReplyNeverReplaysRelativeVolume() async throws {
         let fake=FakeAVR(),(controller,_)=try make(fake)
