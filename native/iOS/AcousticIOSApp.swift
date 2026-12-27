@@ -23,6 +23,8 @@ struct AcousticIOSApp: App {
                 // `-pair <uri>` pairs at launch as a scanned code would (the simulator has no camera).
                 let args = ProcessInfo.processInfo.arguments
                 if let i = args.firstIndex(of: "-pair"), i + 1 < args.count { _ = try? LinkHub.shared.pair(uri: args[i + 1]) }
+                // Found by the time a screen asks. Without a paired Apple TV there is no reason yet to ask for the local network.
+                if !LinkHub.shared.peers.isEmpty { LinkHub.shared.startBrowsing() }
                 // `-mockAVR <input>` shows the amplifier screens without a receiver.
                 if let i = args.firstIndex(of: "-mockAVR"), i + 1 < args.count { AvrHub.shared.startSimulator(input: args[i + 1]) } else { AvrHub.shared.resume() }
             }
