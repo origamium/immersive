@@ -167,9 +167,23 @@ describe("local measurement backups", () => {
       new Uint8Array(await (await backup(false)).arrayBuffer())
     );
     expect(Object.keys(files).sort()).toEqual(["data.json", "manifest.json"]);
+    const file = await backup(false);
     memory.clear();
-    await restoreBackup(await backup(false));
-    expect([...memory.keys()]).toEqual([]);
+    await restoreBackup(file);
+    expect([...memory.keys()].sort()).toEqual([
+      `details:${result.id}`,
+      `observations:${observation.id}`,
+      `results:${result.id}`,
+    ]);
+  });
+
+  it("does not write a file that could not be read again", async () => {
+    const { capture } = fixture();
+    memory.set(`captures:${capture.id}`, { ...capture, chunkCount: 9 });
+    // The same bytes nine times: 540 MiB without taking them.
+    const chunk = new ArrayBuffer(60 * 1024 * 1024);
+    for (let i = 0; i < 9; i++) memory.set(`chunks:${capture.id}:${i}`, chunk);
+    await expect(backup(true)).rejects.toThrow("512 MiB");
   });
 
   it("splits the curves off results from older backups", async () => {
@@ -212,7 +226,7 @@ describe("local measurement backups", () => {
     const { capture, observation } = fixture();
     for (const invalid of [
       { ...observation, rmsDBFS: null },
-      { ...observation, localCaptureId: crypto.randomUUID() },
+      { ...observation, localCaptureId: "../data" },
       { ...observation, spectrum: [{ hz: 30000, db: -50 }] },
     ]) {
       const file = await archive(
