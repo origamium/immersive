@@ -52,7 +52,7 @@ import SwiftUI
         connect(lines: { MockLines(mock) }) { mock }
     }
 
-    private func connect(lines: @escaping () throws -> any DenonLines, _ open: @escaping () async throws -> any DenonHTTP) {
+    func connect(lines: @escaping () throws -> any DenonLines, _ open: @escaping () async throws -> any DenonHTTP) {
         guard !connecting, !running else { return }
         connecting = true
         status = "AVRに接続しています"
@@ -86,6 +86,9 @@ import SwiftUI
         poll?.cancel()
         poll = nil
         nudging?.cancel()
+        nudging = nil
+        due = nil
+        wanted = [:]
         closeSession()
         if let controller { Task { await controller.shutdown() } }
         controller = nil
@@ -123,20 +126,33 @@ import SwiftUI
             reachable = answers
             status = answers ? "" : "AVRと通信できません。応答があるまで再試行します"
         }
-        // Another input or mode brings another list of modes.
-        let stale = !all && (next.zones["zone1"]?.source != state?.zones["zone1"]?.source || next.surround != state?.surround)
+        let before = state
         if next.revision != state?.revision { state = next }
-        if stale { await read(controller, all: true) }
+        // Another input or mode has a list of modes and settings of its own.
+        guard let before, before.signal.soundMode != next.signal.soundMode || before.zones["zone1"]?.source != next.zones["zone1"]?.source || before.zones["zone1"]?.power != next.zones["zone1"]?.power else { return }
+        settingsRead = false
+        askSettings()
+        if !all { await read(controller, all: true) }
     }
 
-    /// Reads again right away, once, however many changes arrive together.
+    /// Whether everything has to be read again, or only what changes often. nil when nothing has to.
+    private var due: Bool?
+
+    /// Reads again soon, once, however many changes arrive together. One read is never cut short by the next.
     private func nudge(all: Bool = false) {
         guard let controller else { return }
-        nudging?.cancel()
+        due = all || due == true
+        guard nudging == nil else { return }
         nudging = Task {
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            await read(controller, all: all)
+            while due != nil {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                let all = due == true
+                due = nil
+                await read(controller, all: all)
+                guard !Task.isCancelled else { return }
+            }
+            nudging = nil
         }
     }
 
@@ -156,28 +172,38 @@ import SwiftUI
         }
     }
 
-    @Published private var wantedVolumes: [Int: Double] = [:]
-    private var sendingVolumes: Set<Int> = []
+    /// What was chosen here and the receiver has not reported yet, by zone or channel.
+    @Published private var wanted: [String: Double] = [:]
+    private var sending: Set<String> = []
 
-    func volume(_ zone: Int) -> Double? { wantedVolumes[zone] ?? state?.zones["zone\(zone)"]?.volume }
+    func volume(_ zone: Int) -> Double? { wanted["zone\(zone)"] ?? state?.zones["zone\(zone)"]?.volume }
 
-    /// Follows a slider: at most one command is on its way, and the last value always arrives.
     func setVolume(_ value: Double, zone: Int = 1) {
-        guard let controller, value != volume(zone) else { return }
-        wantedVolumes[zone] = value
-        guard sendingVolumes.insert(zone).inserted else { return }
+        if value != volume(zone) { follow("zone\(zone)", to: value) { .volume(zone, $0) } }
+    }
+
+    /// Half decibels, with 24 for 0 dB.
+    func level(_ channel: ReceiverChannel) -> Int? { wanted[channel.name].map { Int($0) } ?? channel.value }
+
+    func setLevel(_ value: Int, of channel: ReceiverChannel) { follow(channel.name, to: Double(value)) { .channel(channel.name, Int($0)) } }
+
+    /// Follows a finger: at most one command is on its way, and the last value always arrives.
+    private func follow(_ key: String, to value: Double, _ command: @escaping (Double) -> DenonCommand) {
+        guard let controller else { return }
+        wanted[key] = value
+        guard sending.insert(key).inserted else { return }
         Task {
-            defer { sendingVolumes.remove(zone) }
-            while let wanted = wantedVolumes[zone] {
-                do { try await controller.control(.volume(zone, wanted)) } catch {
+            defer { sending.remove(key) }
+            while let value = wanted[key] {
+                do { try await controller.control(command(value)) } catch {
                     failure = error.localizedDescription
-                    wantedVolumes[zone] = nil
+                    wanted[key] = nil
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(120))
-                guard wantedVolumes[zone] == wanted else { continue }
+                guard wanted[key] == value else { continue }
                 await read(controller, all: false)
-                if wantedVolumes[zone] == wanted { wantedVolumes[zone] = nil }
+                if wanted[key] == value { wanted[key] = nil }
             }
         }
     }
@@ -220,7 +246,8 @@ import SwiftUI
                     })
                     guard self.lines === lines else { return }
                     session = .open
-                    await lines.ask(ReceiverReport.queries + ReceiverSpeakerSetup.queries)
+                    settingsRead = false
+                    askSettings()
                 } catch {
                     guard self.lines === lines else { return }
                     self.lines = nil
@@ -233,9 +260,29 @@ import SwiftUI
     }
 
     private func closeSession() {
+        asking?.cancel()
         lines?.close()
         lines = nil
         session = .closed
+        chosen = [:]
+    }
+
+    private var asking: Task<Void, Never>?
+    /// The receiver has had the time to answer for every setting that the present input and mode have.
+    @Published private(set) var settingsRead = false
+
+    /// Asks for everything the control port reports, and forgets the settings that stay without an answer.
+    func askSettings() {
+        guard session == .open, let lines else { return }
+        asking?.cancel()
+        report.startRound()
+        asking = Task {
+            await lines.ask(ReceiverSpeakerSetup.queries + ReceiverReport.queries)
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, self.lines === lines else { return }
+            report.endRound()
+            settingsRead = true
+        }
     }
 
     private func dropped(_ closed: any DenonLines) {
@@ -264,57 +311,68 @@ import SwiftUI
         received.append(line)
     }
 
-    private var asked: [String: String] = [:]
+    /// Settings that were chosen here and that the receiver has not confirmed yet.
+    @Published private var chosen: [String: String] = [:]
 
-    /// Shows the value at once and corrects it if the receiver reports another.
+    func token(_ setting: ReceiverSetting) -> String? { chosen[setting.id] ?? report[setting] }
+
+    /// Shows the value at once and goes back to the old one unless the receiver confirms it.
     func set(_ setting: ReceiverSetting, _ token: String) {
         guard let controller, let lines, let line = setting.wire(token) else { return }
-        let before = report[setting].map { setting.key + $0 }
-        report.apply(line)
-        asked[setting.id] = token
+        chosen[setting.id] = token
         Task {
-            do { try await controller.control(.setting(line), over: lines) } catch {
-                if let before { report.apply(before) }
+            do {
+                try await controller.control(.setting(line), over: lines)
+                try? await Task.sleep(for: .milliseconds(500))
+                guard chosen[setting.id] == token else { return }
+                await lines.ask([setting.query])
+                try? await Task.sleep(for: .milliseconds(700))
+                guard chosen[setting.id] == token else { return }
+                if session == .open, report[setting] != token { failure = "「\(setting.title)」は、いまの入力やサウンドモードでは変更できません。" }
+            } catch {
                 failure = error.localizedDescription
-                return
             }
-            try? await Task.sleep(for: .milliseconds(500))
-            guard asked[setting.id] == token else { return }
-            await lines.ask([setting.query])
-            try? await Task.sleep(for: .milliseconds(700))
-            guard asked[setting.id] == token else { return }
-            asked[setting.id] = nil
-            if session == .open, report[setting] != token {
-                failure = "「\(setting.title)」は、いまの入力やサウンドモードでは変更できません。"
-            }
+            if chosen[setting.id] == token { chosen[setting.id] = nil }
         }
     }
 
     // MARK: Speaker setup
 
+    /// The setup as it was before a series of changes made here.
     struct SpeakerBackup: Codable, Equatable {
         var date: Date
         var setup: ReceiverSpeakerSetup
+        /// What the changes have led to so far.
+        var left: ReceiverSpeakerSetup
     }
 
-    /// The setup as it was before the first change made here.
-    @Published private(set) var speakerBackup = UserDefaults.standard.data(forKey: "avrSpeakerBackup").flatMap { try? JSONDecoder().decode(SpeakerBackup.self, from: $0) } {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(speakerBackup), forKey: "avrSpeakerBackup") }
+    /// The newest first.
+    @Published private var speakerBackups = UserDefaults.standard.data(forKey: "avrSpeakerBackups").flatMap { try? JSONDecoder().decode([SpeakerBackup].self, from: $0) } ?? [] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(speakerBackups), forKey: "avrSpeakerBackups") }
     }
+    /// Earlier setups that differ from the present one.
+    var earlierSpeakers: [SpeakerBackup] { speakerBackups.filter { !report.speakers.changes(to: $0.setup).isEmpty } }
     @Published private(set) var writingSpeakers = false
 
     func change(_ changes: [ReceiverSpeakerSetup.Change]) {
         Task { do { try await write(changes) } catch { failure = error.localizedDescription } }
     }
 
-    private func write(_ changes: [ReceiverSpeakerSetup.Change]) async throws {
-        guard let controller, let lines, !changes.isEmpty else { return }
+    /// A new series starts after a calibration or another change that was not made here.
+    private func write(_ changes: [ReceiverSpeakerSetup.Change], newSeries: Bool = false) async throws {
+        guard !changes.isEmpty else { return }
+        guard let controller, let lines else { throw DenonError.transport("AVアンプに接続していません") }
         guard !writingSpeakers else { throw DenonError.busy("スピーカーの構成を書き込んでいる途中です") }
-        if speakerBackup == nil { speakerBackup = SpeakerBackup(date: Date(), setup: report.speakers) }
+        for case .distance(_, let hundredths) in changes where hundredths > report.speakers.longestDistance {
+            throw DenonError.invalid("距離は0〜\(report.speakers.distanceInFeet ? "60 ft" : "18 m")です")
+        }
+        if newSeries || speakerBackups.first?.left != report.speakers {
+            speakerBackups = Array(([SpeakerBackup(date: Date(), setup: report.speakers, left: report.speakers)] + speakerBackups).prefix(8))
+        }
         writingSpeakers = true
         defer {
             writingSpeakers = false
-            if let backup = speakerBackup, report.speakers.changes(to: backup.setup).isEmpty { speakerBackup = nil }
+            speakerBackups[0].left = report.speakers
         }
         var target = report.speakers
         for change in changes {
@@ -324,12 +382,13 @@ import SwiftUI
         }
         try await Task.sleep(for: .milliseconds(400))
         await lines.ask(Array(Set(changes.map(\.query))))
-        try await Task.sleep(for: .milliseconds(1500))
+        for _ in 0..<30 where !report.speakers.changes(to: target).isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         guard report.speakers.changes(to: target).isEmpty else { throw DenonError.transport("一部のスピーカー設定をAVアンプが受け付けませんでした。") }
     }
 
-    func restoreSpeakers() {
-        if let speakerBackup { change(report.speakers.changes(to: speakerBackup.setup)) }
+    /// The present setup is kept as well, so this can be undone.
+    func restoreSpeakers(_ backup: SpeakerBackup) {
+        Task { do { try await write(report.speakers.changes(to: backup.setup), newSeries: true) } catch { failure = error.localizedDescription } }
     }
 
     // MARK: Measurement
@@ -350,6 +409,7 @@ import SwiftUI
         holders += 1
         // A search for the best distance writes again and again; the port stays open in between.
         defer { Task { try? await Task.sleep(for: .seconds(5)); holders -= 1 } }
+        if case .failed = session { openSession() }
         for _ in 0..<50 where session == .opening { try await Task.sleep(for: .milliseconds(100)) }
         guard session == .open, let lines else {
             if case .failed(let reason) = session { throw DenonError.transport(reason) }
@@ -385,6 +445,8 @@ import SwiftUI
             let unit = report.speakers.distanceInFeet ? 0.3048 : 1
             try await write(distances.sorted { $0.key < $1.key }.map { .distance($0.key, Int(($0.value / unit * 100).rounded())) }
                 + levels.sorted { $0.key < $1.key }.map { .level($0.key, ($0.value * 2).rounded() / 2) })
+            // The sound needs a moment to settle before it is measured.
+            try await Task.sleep(for: .seconds(1))
         }
     }
 }

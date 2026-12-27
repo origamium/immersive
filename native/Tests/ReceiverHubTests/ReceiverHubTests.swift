@@ -1,0 +1,141 @@
+import XCTest
+@testable import DenonControl
+
+/// Replies take a while, the list of sound modes the longest.
+private struct SlowHTTP: DenonHTTP {
+    let avr: MockAVR
+    func request(port: Int, path: String, body: Data?) async throws -> Data {
+        try await Task.sleep(for: .milliseconds(String(decoding: body ?? Data(), as: UTF8.self).contains("GetSoundModeList") ? 600 : 20))
+        return try await avr.request(port: port, path: path, body: body)
+    }
+}
+
+/// A control port on which something gets lost.
+private final class FaultyLines: DenonLines, @unchecked Sendable {
+    private let inner: MockLines
+    private let lock = NSLock()
+    private var ignored: String?, silent = false
+    init(_ avr: MockAVR) { inner = MockLines(avr) }
+    /// The receiver neither takes nor answers what starts like this.
+    func ignore(_ prefix: String?) { lock.withLock { ignored = prefix } }
+    /// Nothing that the receiver says arrives.
+    func silence(_ on: Bool) { lock.withLock { silent = on } }
+    private func ignores(_ line: String) -> Bool { lock.withLock { ignored.map(line.hasPrefix) ?? false } }
+    func open(onLine: @escaping @Sendable (String) -> Void, onClose: @escaping @Sendable () -> Void) async throws {
+        await inner.open(onLine: { [self] line in if !lock.withLock({ silent }) { onLine(line) } }, onClose: onClose)
+    }
+    func ask(_ queries: [String]) async { for query in queries where !ignores(query) { await inner.ask([query]) } }
+    func send(_ command: DenonCommand) async throws { if !ignores(try command.wire()) { try await inner.send(command) } }
+    func close() { inner.close() }
+}
+
+/// What the amplifier screens show, against a simulated receiver.
+@MainActor final class ReceiverHubTests: XCTestCase {
+    private let avr = MockAVR(source: "BD")
+    private lazy var lines = FaultyLines(avr)
+    private let hub = AvrHub()
+
+    private func wait(_ seconds: Double = 5, line: UInt = #line, until done: () async -> Bool) async throws {
+        let start = ContinuousClock.now
+        while !(await done()) {
+            guard ContinuousClock.now - start < .seconds(seconds) else { return XCTFail("Took more than \(seconds) s", line: line) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func setting(_ title: String) throws -> ReceiverSetting { try XCTUnwrap(ReceiverSetting.all.first { $0.title == title }) }
+    private var levels: [String: Double] { hub.report.speakers.levels }
+
+    /// An amplifier screen is open and has read everything.
+    override func setUp() async throws {
+        UserDefaults.standard.removeObject(forKey: "avrSpeakerBackups")
+        hub.connect(lines: { [lines] in lines }) { [avr] in SlowHTTP(avr: avr) }
+        try await wait { hub.state != nil }
+        hub.watching = true
+        try await wait { hub.settingsRead }
+    }
+
+    override func tearDown() async throws {
+        hub.watching = false
+        hub.stop()
+        UserDefaults.standard.removeObject(forKey: "avrSpeakerBackups")
+    }
+
+    func testEveryTapOnAChannelLevelCounts() async throws {
+        let channel = try XCTUnwrap(hub.state?.channels.first { $0.name == "FL" })
+        for _ in 0..<4 { hub.setLevel((hub.level(channel) ?? 0) + 1, of: channel) }
+        XCTAssertEqual(hub.level(channel), 28)
+        try await wait { hub.state?.channels.first { $0.name == "FL" }?.value == 28 }
+        hub.send(.resetChannels)
+        try await wait { hub.state?.channels.first { $0.name == "FL" }?.value == 24 }
+        XCTAssertNil(hub.failure)
+    }
+
+    func testListsStayWhileAnotherInputIsRead() async throws {
+        hub.send(.source(1, "MPLAY"))
+        let start = ContinuousClock.now
+        while ContinuousClock.now - start < .seconds(3) {
+            XCTAssertFalse(hub.state?.modes.isEmpty ?? true)
+            XCTAssertFalse(hub.state?.channels.isEmpty ?? true)
+            // The receiver reports something every now and then.
+            await avr.answer("SSINFAISFOR ?")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(hub.state?.zones["zone1"]?.source, "MPLAY")
+        XCTAssertEqual(hub.state?.modes.first { $0.selected }?.name, "Dolby Atmos")
+    }
+
+    func testShowsOnlySettingsTheReceiverConfirms() async throws {
+        let cinema = try setting("シネマEQ"), equalizer = try setting("ダイナミックEQ")
+        hub.set(equalizer, "OFF")
+        XCTAssertEqual(hub.token(equalizer), "OFF")
+        try await wait { hub.report[equalizer] == "OFF" }
+        lines.ignore("PSCINEMA EQ.")
+        hub.set(cinema, "ON")
+        XCTAssertEqual(hub.token(cinema), "ON")
+        try await wait { hub.failure != nil }
+        XCTAssertEqual(hub.token(cinema), "OFF")
+        // The next input does not have it at all.
+        hub.send(.source(1, "CD"))
+        try await wait { hub.report[cinema] == nil }
+        XCTAssertEqual(hub.token(equalizer), "OFF")
+    }
+
+    func testAsksAgainAfterAnotherInput() async throws {
+        let equalizer = try setting("MultEQ XT32")
+        lines.silence(true)
+        try await avr.command("PSMULTEQ:OFF")
+        try await Task.sleep(for: .milliseconds(100))
+        lines.silence(false)
+        XCTAssertEqual(hub.report[equalizer], "AUDYSSEY")
+        hub.send(.source(1, "CD"))
+        try await wait { hub.report[equalizer] == "OFF" }
+    }
+
+    func testGoesBackToAnySetupBeforeAChange() async throws {
+        hub.change([.distance("SW", 340)])
+        try await wait { hub.report.speakers.distances["SW"] == 340 && !hub.writingSpeakers }
+        // Audyssey runs on the receiver.
+        for line in ["SSLEVFL 48", "SSLEVC 535", "SSSDESW 0412"] { try await avr.command(line) }
+        try await wait { levels["C"] == 3.5 }
+        hub.change([.level("FL", -1.5)])
+        try await wait { levels["FL"] == -1.5 && !hub.writingSpeakers }
+        XCTAssertEqual(hub.earlierSpeakers.map { $0.setup.levels["C"] }, [3.5, 0])
+
+        // Back to the calibration, not to the time before it.
+        hub.restoreSpeakers(hub.earlierSpeakers[0])
+        try await wait { levels["FL"] == -2 && !hub.writingSpeakers }
+        XCTAssertEqual(hub.report.speakers.distances["SW"], 412)
+        // The restore itself can be undone, and so can everything before it.
+        XCTAssertEqual(hub.earlierSpeakers.map { $0.setup.levels["FL"] }, [-1.5, 0])
+
+        // The answer to a change gets lost.
+        lines.silence(true)
+        hub.change([.level("C", 1)])
+        try await wait { hub.failure != nil }
+        lines.silence(false)
+        hub.askSettings()
+        try await wait { levels["C"] == 1 }
+        XCTAssertTrue(hub.earlierSpeakers.contains { $0.setup.levels["C"] == 3.5 && $0.setup.levels["FL"] == -2 })
+    }
+}

@@ -32,12 +32,14 @@ private struct ReceiverConnect: View {
     @StateObject private var finder = ReceiverFinder()
 
     var body: some View {
+        // Connected, the receiver still takes seconds to list its state.
+        let connecting = avr.connecting || avr.running || finder.connecting
         ContentUnavailableView {
-            Label("AVアンプに接続していません", systemImage: "hifireceiver")
+            Label(connecting ? "AVアンプに接続しています" : "AVアンプに接続していません", systemImage: "hifireceiver")
         } description: {
-            Text(avr.status.isEmpty ? "同じネットワークのDenon・Marantzのアンプを操作できます。" : avr.status)
+            if !connecting { Text(avr.status.isEmpty ? "同じネットワークのDenon・Marantzのアンプを操作できます。" : avr.status) }
         } actions: {
-            if avr.connecting || finder.connecting {
+            if connecting {
                 ProgressView()
             } else {
                 ForEach(finder.found) { found in Button("\(found.id)に接続") { finder.connect(found) }.buttonStyle(.borderedProminent) }
@@ -189,16 +191,16 @@ private struct VolumeBar: View {
     let zone: Int
 
     var body: some View {
-        let state = avr.state?.zones["zone\(zone)"], volume = avr.volume(zone) ?? 0, muted = state?.muted == true
+        let state = avr.state?.zones["zone\(zone)"], volume = avr.volume(zone) ?? 0, muted = state?.muted == true, step = DenonCommand.volumeStep(zone: zone)
         HStack(spacing: 12) {
             Button(muted ? "ミュートを解除" : "ミュート", systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill") { avr.send(.mute(zone, !muted)) }
                 .labelStyle(.iconOnly)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 32)
             // Rounded here: a stepped slider draws a tick for each of its 200 steps.
-            Slider(value: Binding(get: { volume }, set: { avr.setVolume(($0 * 2).rounded() / 2, zone: zone) }), in: 0...max(state?.limit ?? 98, 1)) { Text("音量") }
+            Slider(value: Binding(get: { volume }, set: { avr.setVolume(($0 / step).rounded() * step, zone: zone) }), in: 0...max(state?.limit ?? 98, 1)) { Text("音量") }
                 .accessibilityValue(Text(volume, format: .number))
-                .accessibilityAdjustableAction { avr.setVolume(min(max(volume + ($0 == .increment ? 0.5 : -0.5), 0), state?.limit ?? 98), zone: zone) }
+                .accessibilityAdjustableAction { avr.setVolume(min(max(volume + ($0 == .increment ? step : -step), 0), state?.limit ?? 98), zone: zone) }
                 .disabled(state?.volume == nil || avr.measuring)
             Text(state?.displayType == "RELATIVE" ? (volume - 80).formatted(.number.precision(.fractionLength(1))) + " dB" : volume.formatted(.number.precision(.fractionLength(1))))
                 .monospacedDigit()
@@ -294,7 +296,15 @@ private struct ControlPortContent<Content: View>: View {
         } else if ready {
             content().disabled(avr.measuring || avr.session != .open)
         } else {
-            ProgressView()
+            Group {
+                if avr.settingsRead {
+                    ContentUnavailableView("変更できる設定がありません", systemImage: "slider.horizontal.3", description: Text("使える設定は、入力やサウンドモードによって変わります。"))
+                } else {
+                    ProgressView()
+                }
+            }
+            // A receiver that is starting up does not answer yet.
+            .task { while (try? await Task.sleep(for: .seconds(5))) != nil { avr.askSettings() } }
         }
     }
 }
@@ -308,11 +318,12 @@ private struct ReceiverSettingsView: View {
         let settings = ReceiverSetting.all.filter { $0.group == group && avr.report[$0] != nil }
         ControlPortContent(ready: !settings.isEmpty) {
             Form {
-                ForEach(settings) { SettingRow(setting: $0, token: avr.report[$0] ?? "") }
+                ForEach(settings) { SettingRow(setting: $0, token: avr.token($0) ?? "") }
                 if group == .video, let output = avr.report.outputHDR, !output.isEmpty { LabeledContent("テレビへの出力", value: output) }
             }
         }
         .navigationTitle(title)
+        .onAppear { avr.askSettings() }
     }
 }
 
@@ -355,8 +366,8 @@ private struct ChannelLevelView: View {
         Form {
             Section {
                 ForEach((avr.state?.channels ?? []).filter { $0.active && $0.value != nil }, id: \.name) { channel in
-                    let value = channel.value ?? 24
-                    Stepper(value: Binding(get: { value }, set: { avr.send(.channel(channel.name, $0)) }), in: 0...48) {
+                    let value = avr.level(channel) ?? 24
+                    Stepper(value: Binding(get: { value }, set: { avr.setLevel($0, of: channel) }), in: 0...48) {
                         LabeledContent(channel.name, value: quantity(Double(value - 24) / 2, "dB"))
                     }
                 }
@@ -376,16 +387,21 @@ private struct ChannelLevelView: View {
 private struct SpeakerSetupView: View {
     @ObservedObject private var avr = AvrHub.shared
     @State private var restoring = false
+    @State private var backup: AvrHub.SpeakerBackup?
+
+    private func time(_ backup: AvrHub.SpeakerBackup) -> String { backup.date.formatted(date: .abbreviated, time: .shortened) }
 
     var body: some View {
         let setup = avr.report.speakers, groups = setup.installed
         ControlPortContent(ready: !groups.isEmpty) {
             Form {
-                if let backup = avr.speakerBackup {
+                if !avr.earlierSpeakers.isEmpty {
                     Section {
-                        Button("変更前の構成に戻す") { restoring = true }
+                        Menu("以前の構成に戻す") {
+                            ForEach(avr.earlierSpeakers, id: \.date) { earlier in Button("\(time(earlier))より前") { backup = earlier; restoring = true } }
+                        }
                     } footer: {
-                        Text("\(backup.date.formatted(date: .abbreviated, time: .shortened))の構成を残しています。")
+                        Text("このアプリで変更する前の構成です。")
                     }
                 }
                 Section {
@@ -416,8 +432,10 @@ private struct SpeakerSetupView: View {
         }
         .navigationTitle("スピーカーの構成")
         .toolbar { if avr.writingSpeakers { ProgressView() } }
-        .confirmationDialog("スピーカーの構成を変更前に戻しますか？", isPresented: $restoring, titleVisibility: .visible) {
-            Button("変更前に戻す") { avr.restoreSpeakers() }
+        .confirmationDialog("スピーカーの構成を以前の状態に戻しますか？", isPresented: $restoring, titleVisibility: .visible, presenting: backup) { backup in
+            Button("戻す") { avr.restoreSpeakers(backup) }
+        } message: { backup in
+            Text("\(setup.changes(to: backup.setup).count)か所を、\(time(backup))に変更する前の値にします。いまの構成にも、あとで戻せます。")
         }
     }
 }
