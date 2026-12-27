@@ -95,6 +95,14 @@ describe("speaker alignment", () => {
         points: [],
       };
     expect(alignment(results)[1].louder).toBe(-4);
+    // That of an iPhone loses a known part of it.
+    for (const r of results)
+      Object.assign(r.context, {
+        microphone: "iPhone マイク（下）",
+        microphoneProfile: "unknown",
+        calibration: null,
+      });
+    expect(alignment(results).map((r) => r.louder)).toEqual([0, -1]);
   });
 
   it("takes a volume that was turned within the run into account", () => {

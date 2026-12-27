@@ -7,6 +7,15 @@ export function isSM58(context: MeasurementContext): boolean {
   );
 }
 
+/** The iPhone's own microphone, as iOS names it. */
+export const isPhone = ({ microphone }: MeasurementContext) =>
+  /iphone/i.test(microphone);
+/**
+ * What that of an iPhone 17 Pro misses between 30 and 80 Hz, in dB:
+ * https://www.faberacoustical.com/blog/2025/ios/iphone/measured-iphone-17-pro-microphone-frequency-response-and-directivity/
+ */
+export const PHONE_BASS_LOSS = 3;
+
 export function microphoneReasons(context: MeasurementContext): string[] {
   if (!isSM58(context)) return [];
   return [

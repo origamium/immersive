@@ -4,7 +4,7 @@ import { decibels, LineChart } from "./Charts";
 import { speakerName } from "./defaults";
 import { groupResults, inputOf, type Lab, nameOf, playerOf } from "./lab";
 import { DeviceRows } from "./MeasurePanel";
-import { isSM58 } from "./microphones";
+import { isPhone, isSM58, PHONE_BASS_LOSS } from "./microphones";
 import { hasNative } from "./native";
 import { applyReceiverSetup } from "./receiver";
 import { tuneSubwoofer } from "./tuning";
@@ -131,6 +131,8 @@ function Speakers({ lab }: { lab: Lab }) {
           <>
             {speakerName(rows[0]?.speaker ?? "FL")}
             を基準にした差です。SWは、LFEで10 dB大きく鳴る分を差し引いています。
+            {isPhone(run.results[0].context) &&
+              `iPhoneのマイクがSWの低音を小さく録る分（約${PHONE_BASS_LOSS} dB）は足しています。`}
             {rows.some((r) => r.shared) &&
               "高さが6本の構成では1つの信号が前後のスピーカーにまたがって鳴るため、高さの補正値は出しません。"}
           </>

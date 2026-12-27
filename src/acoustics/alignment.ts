@@ -1,4 +1,5 @@
 import { bandLevel, losesBass, soundSpeed } from "./analysis";
+import { isPhone, PHONE_BASS_LOSS } from "./microphones";
 import { type ReceiverSpeaker, receiverChannel } from "./receiver";
 import type { AnalysisResult } from "./types";
 
@@ -45,9 +46,11 @@ export function alignment(results: AnalysisResult[]): AlignmentRow[] {
           speaker === "LFE"
             ? bandLevel(r.response, 30, 80)
             : bandLevel(r.response, 500, 2000);
+        const loss =
+          speaker === "LFE" && isPhone(r.context) ? PHONE_BASS_LOSS : 0;
         return level === null || losesBass(r) || !comparable
           ? []
-          : [level - (volumeOf(r) ?? 0)];
+          : [level + loss - (volumeOf(r) ?? 0)];
       });
     return {
       speaker,
