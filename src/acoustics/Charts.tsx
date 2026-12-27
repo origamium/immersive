@@ -1,4 +1,10 @@
-import { type PointerEvent, type ReactNode, useId, useState } from "react";
+import {
+  Fragment,
+  type PointerEvent,
+  type ReactNode,
+  useId,
+  useState,
+} from "react";
 import type { Spectrogram } from "./metrics";
 import type { ResponsePoint } from "./types";
 import { fixed, useWidth } from "./ui";
@@ -180,15 +186,32 @@ export function LineChart({
               />
             ))}
             {drawn.map((c) => (
-              <path
-                key={c.name}
-                d={path(c)}
-                fill={c.bars ? c.color : "none"}
-                stroke={c.bars ? "none" : c.color}
-                strokeWidth={c.wide ? 5 : c.quiet ? 1.25 : 2}
-                strokeDasharray={c.quiet === "dashed" ? "4 4" : undefined}
-                strokeLinejoin="round"
-              />
+              <Fragment key={c.name}>
+                <path
+                  d={path(c)}
+                  fill={c.bars ? c.color : "none"}
+                  stroke={c.bars ? "none" : c.color}
+                  strokeWidth={c.wide ? 5 : c.quiet ? 1.25 : 2}
+                  strokeDasharray={c.quiet === "dashed" ? "4 4" : undefined}
+                  strokeLinejoin="round"
+                />
+                {/* Few values are shown one by one; one without neighbours has no line. */}
+                {!c.bars &&
+                  !c.quiet &&
+                  c.points.length <= 20 &&
+                  c.points.map(
+                    ([a, b]) =>
+                      Number.isFinite(b) && (
+                        <circle
+                          key={a}
+                          cx={px(a)}
+                          cy={py(b)}
+                          r={5}
+                          fill={c.color}
+                        />
+                      )
+                  )}
+              </Fragment>
             ))}
             {at !== undefined && (
               <line
