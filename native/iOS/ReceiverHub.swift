@@ -280,12 +280,16 @@ import SwiftUI
         guard session == .open, restart || asking == nil, let lines else { return }
         asking?.cancel()
         report.startRound()
+        let start = ContinuousClock.now
         asking = Task {
             await lines.ask(ReceiverReport.queries + ReceiverSpeakerSetup.queries)
             await settled()
             guard !Task.isCancelled else { return }
-            report.endRound()
-            settingsRead = true
+            // Without any answer the receiver is still starting up.
+            if heard > start {
+                report.endRound()
+                settingsRead = true
+            }
             asking = nil
         }
     }

@@ -121,6 +121,14 @@ private final class FaultyLines: DenonLines, @unchecked Sendable {
         XCTAssertEqual(hub.token(equalizer), "OFF")
     }
 
+    func testKeepsSettingsWhileTheReceiverStartsUp() async throws {
+        let known = ReceiverSetting.all.filter { hub.report[$0] != nil }.count
+        lines.silence(true)
+        hub.askSettings()
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(ReceiverSetting.all.filter { hub.report[$0] != nil }.count, known)
+    }
+
     func testWaitsForAReceiverThatAnswersLate() async throws {
         hub.stop()
         // An AVC-A110 needs 5.3 s for all questions.
