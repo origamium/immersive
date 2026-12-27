@@ -38,7 +38,8 @@ export async function readCaptureSamples(
     position += values.length;
   }
   signal.throwIfAborted();
-  if (position !== capture.frames) throw new Error("録音の一部が欠落しています");
+  if (position !== capture.frames)
+    throw new Error("録音の一部が欠落しています");
   return samples;
 }
 
