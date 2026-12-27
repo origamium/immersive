@@ -374,14 +374,13 @@ export function spectrogram(
         ((zero + (t + offset) * sampleRate) * size) / n;
       const first = Math.round(at(-step / 2)),
         last = Math.max(first + 1, Math.round(at(step / 2)));
-      let sum = 0;
+      // The mean would hide a click that is shorter than the cell.
+      let peak = 0;
       for (let i = first; i < last; i++) {
         const k = ((i % size) + size) % size;
-        sum += real[k] ** 2 + imaginary[k] ** 2;
+        peak = Math.max(peak, real[k] ** 2 + imaginary[k] ** 2);
       }
-      levels.push(
-        Number(dB((sum / (last - first)) * scale * scale).toFixed(1))
-      );
+      levels.push(Number(dB(peak * scale * scale).toFixed(1)));
     }
   }
   return { hz, seconds, levels };

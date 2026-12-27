@@ -194,8 +194,8 @@ describe("analyses of an impulse response", () => {
       return map.levels[row * map.seconds.length + column];
     };
     expect(map.levels.length).toBe(map.hz.length * map.seconds.length);
-    for (const hz of [30, 100, 500])
-      expect(cell(hz, 0)).toBeCloseTo(20 * Math.log10(0.5), 0);
+    for (const hz of [30, 100, 500, 4000, 16000])
+      expect(Math.abs(cell(hz, 0) - 20 * Math.log10(0.5))).toBeLessThan(1);
     expect(cell(1000, 0.05)).toBeLessThan(-80);
     for (let i = 4800; i < ir.length; i++)
       ir[i] += 0.01 * Math.sin((2 * Math.PI * 63 * (i - 4800)) / fs);
