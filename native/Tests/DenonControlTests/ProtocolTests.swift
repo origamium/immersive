@@ -43,6 +43,35 @@ final class ProtocolTests:XCTestCase {
         XCTAssertThrowsError(try DenonCommand.source(1,"BD\rPWON").wire())
         XCTAssertThrowsError(try DenonCommand.channel("C",49).wire())
     }
+    func testSettingsWriteWhatTheReceiverReports() throws {
+        func setting(_ key:String)->ReceiverSetting {ReceiverSetting.all.first{$0.key==key}!}
+        XCTAssertEqual(setting("PSSWL ").number("485"),-1.5);XCTAssertEqual(setting("PSSWL ").token(-1.5),"485");XCTAssertEqual(setting("PSSWL ").wire("485"),"PSSWL 485")
+        XCTAssertNil(setting("PSSWL ").wire("483"));XCTAssertNil(setting("PSSWL ").wire("63"));XCTAssertNil(setting("PSBAS ").wire("505"))
+        XCTAssertEqual(setting("PSLFE ").number("07"),-7);XCTAssertEqual(setting("PSLFE ").token(0),"00");XCTAssertEqual(setting("PSDELAY ").wire("045"),"PSDELAY 045")
+        XCTAssertNil(setting("PSMULTEQ:").wire("AUDYSSEY\rPWSTANDBY"));XCTAssertEqual(setting("PSMULTEQ:").query,"PSMULTEQ: ?")
+        XCTAssertEqual(Set(ReceiverSetting.all.map(\.key)).count,ReceiverSetting.all.count)
+        XCTAssertEqual(try DenonCommand.setting("PSDIL 485").wire(),"PSDIL 485");XCTAssertThrowsError(try DenonCommand.setting("PWSTANDBY").wire());XCTAssertThrowsError(try DenonCommand.setting("PSDYNEQ ?").wire())
+    }
+    func testControlPortLines() throws {
+        var report=ReceiverReport()
+        for line in ["PSTONE CTRL OFF","PSDIL ON","PSDIL 485","PSCINEMA EQ.OFF","VSMONIAUTO","SLP028","SSVCTZMALIM 070","SSVCTZMAPON 30","SSINFAISFOR 3/4/.1","SSINFSIGHDR I --- ","SSINFSIGHDR O HDR10","SSSPCSBK 2SP","SSSPCSBK SMA","SSSPCFRO LAR","SSSPCSWF 1SP","SSCFR ALL","SSCFRALL 090","SSCFRSBK 080","SSCFR END","SSSDESTP 02M","SSSDESBL 0253","SSSDESB 0250","SSSDE END","SSLEVSBL 485","SSLEV END","MV455","PSXYZ ON"] {report.apply(line)}
+        XCTAssertEqual(report.values["PSTONE CTRL "],"OFF");XCTAssertEqual(report.values["PSDIL "],"485");XCTAssertEqual(report.dialogEnabled,true);XCTAssertEqual(report.values["SLP"],"028");XCTAssertEqual(report.values["SSVCTZMALIM "],"070")
+        XCTAssertEqual(report.inputFormat,"3/4/.1");XCTAssertEqual(report.inputHDR,"");XCTAssertEqual(report.outputHDR,"HDR10")
+        XCTAssertFalse(report.apply("MV455"));report.apply("SSINFAISFOR  / /.0");XCTAssertEqual(report.inputFormat,"")
+        let speakers=report.speakers
+        XCTAssertEqual(speakers.crossover(of:"SBL"),90);XCTAssertNil(speakers.crossover(of:"FL"),"large speakers get the full range")
+        XCTAssertEqual(speakers.distances["SBL"],253);XCTAssertEqual(speakers.levels["SBL"],-1.5);XCTAssertFalse(speakers.distanceInFeet)
+        XCTAssertEqual(speakers.installed.map{$0.channels},[["SBL"]],"SB is listed but the receiver has a pair")
+    }
+    func testSpeakerSetupChangesUndoAnEdit() throws {
+        var before=ReceiverSpeakerSetup()
+        for line in ["SSSPCSBK SMA","SSCFR ALL","SSCFRALL 080","SSCFRSBK 100","SSSDESTP 02M","SSSDESW 0300","SSLEVSW 50"] {_ = before.apply(line)}
+        var after=before
+        for line in ["SSCFR IDV","SSCFRSBK 120","SSSDESW 0085","SSLEVSW 435"] {_ = after.apply(line)}
+        XCTAssertEqual(try after.changes(to:before).map{try $0.wire()},["SSCFR ALL","SSSDESW 0300","SSLEVSW 50"])
+        XCTAssertEqual(try before.changes(to:after).map{try $0.wire()},["SSCFR IDV","SSCFRSBK 120","SSSDESW 0085","SSLEVSW 435"])
+        for change in [ReceiverSpeakerSetup.Change.crossover("SBK",85),.distance("SW",1900),.level("SW",0.3),.size("SW PW",large:true)] {XCTAssertThrowsError(try change.wire())}
+    }
     func testCatalogAndNewlines() throws {
         XCTAssertEqual(DenonCatalog.shared.commands.count,50)
         XCTAssertEqual(DenonCatalog.shared.queries.count,78)

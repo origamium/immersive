@@ -126,6 +126,25 @@ public actor ReceiverController {
     public func refresh() async -> ReceiverState {
         await acquire();defer{release()};return await refreshUnlocked()
     }
+    /// Only what changes while listening, on top of the last full state.
+    public func refreshLive() async -> ReceiverState {
+        await acquire();defer{release()}
+        guard let base=current else {return await refreshUnlocked()}
+        try? expireMeasurement()
+        let state=await client.state(DenonClient.liveMethods,updating:base);current=state;checkMeasurement(state);return state
+    }
+    /// For a control under the user's finger: no journal, no exact revision and no wait for a read in progress.
+    /// Only absolute values belong here, so that a lost reply cannot apply anything twice.
+    public func control(_ command:DenonCommand) async throws {
+        guard !stopped else {throw DenonError.busy("AVRサービスは停止しています")}
+        let emergency=command.interruptsMeasurement
+        if emergency {cancelDiagnostics=true}
+        try expireMeasurement()
+        guard measurement == nil || emergency else {throw DenonError.busy("測定中は条件を変更できません。ミュートと電源オフは使えます")}
+        if case .volume(let zone,let value)=command,let limit=current?.zones["zone\(zone)"]?.limit,value>limit {throw DenonError.invalid("AVRの音量上限を超えます")}
+        if emergency,measurement != nil {measurement?.interrupted=true;measurement?.reason="停止操作により測定を中断しました"}
+        try await client.send(command)
+    }
     public func latest() -> ReceiverState? {current}
     public func preset() -> ReceiverPreset? {journal.preset}
     public func measurementStatus() -> ReceiverMeasurement? {measurement}
@@ -257,7 +276,10 @@ public actor ReceiverController {
             do {
                 try Task.checkCancellation()
                 guard !stopped else {throw DenonError.busy("AVRサービスは停止しています")}
-                try await client.send(command)
+                if case .surround(let name)=command,let number=before.modes.first(where:{$0.name==name})?.number {
+                    try await client.send(.soundMode(number))
+                    try await Task.sleep(for:.seconds(1)) // The receiver reports the new mode only after switching.
+                } else {try await client.send(command)}
                 outcome.changes.append(ReceiverChange(command:try command.wire(),status:"sent"))
             } catch {
                 outcome.changes.append(ReceiverChange(command:(try? command.wire()) ?? "invalid",status:"unknown",error:error.localizedDescription))
@@ -281,6 +303,7 @@ public actor ReceiverController {
         case .surround(let name):return after.surround==name || after.modes.contains{$0.name==name && $0.selected}
         case .channel(let name,let value):return after.channels.first{$0.name==name}?.value==value
         case .resetChannels:return !after.channels.isEmpty && after.channels.filter(\.active).allSatisfy{$0.value==24}
+        case .soundMode,.soundGenre,.quickSelect,.setting,.speakers:return false // Only sent through control(_:).
         }
     }
     public func importLegacyPreset(id:UUID,saved:[String:Int],expectedRevision:String) async throws -> ReceiverOutcome {

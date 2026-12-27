@@ -103,6 +103,13 @@ public final class DenonClient:Sendable {
     }
     public func send(_ command:DenonCommand) async throws {
         let value=try command.wire()
+        if let (name,parameter,number)=command.extended {
+            let body="<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<tx>\n<cmd id=\"3\">\n<name>\(name)</name>\n<list>\n<param name=\"\(parameter)\">\(number)</param>\n</list>\n</cmd>\n</tx>"
+            let reply=String(decoding:try await http.request(port:8080,path:"/goform/AppCommand0300.xml",body:Data(body.utf8)),as:UTF8.self)
+            // The only answer is OK or NG.
+            guard !reply.contains("NG"),!reply.contains("<error>") else {throw DenonError.transport("AVアンプがサウンドモードの変更を受け付けませんでした")}
+            return
+        }
         let allowed=CharacterSet.alphanumerics.union(CharacterSet(charactersIn:"-._~"))
         guard let encoded=value.addingPercentEncoding(withAllowedCharacters:allowed) else {throw DenonError.invalid("Invalid command")}
         _ = try await http.request(port:8080,path:"/goform/formiPhoneAppDirect.xml?"+encoded,body:nil)
@@ -110,6 +117,18 @@ public final class DenonClient:Sendable {
 }
 public enum DenonCommand:Sendable,Equatable {
     case power(Int,Bool),mute(Int,Bool),volume(Int,Double),volumeStep(Int,Bool),source(Int,String),surround(String),channel(String,Int),resetChannels
+    /// A mode by its number in the current list, the way Denon's own app selects it. The displayed name is mostly not a command.
+    case soundMode(Int)
+    /// 1 movie, 2 music, 3 game, 4 pure.
+    case soundGenre(Int)
+    case quickSelect(Int),setting(String),speakers(ReceiverSpeakerSetup.Change)
+    var extended:(name:String,parameter:String,value:Int)? {
+        switch self {
+        case .soundMode(let n):return ("SetSoundModeList","listno",n)
+        case .soundGenre(let n):return ("SetSoundMode","genre",n)
+        default:return nil
+        }
+    }
     public func wire() throws -> String {
         func zone(_ z:Int) throws {guard (1...3).contains(z) else {throw DenonError.invalid("Invalid zone")}}
         func text(_ s:String) throws {guard !s.isEmpty,s.count<=80,s.unicodeScalars.allSatisfy({$0.value>=32 && $0.value<127}),!s.contains("?"),!s.contains("&"),!s.contains("#") else {throw DenonError.invalid("Invalid command value")}}
@@ -122,6 +141,11 @@ public enum DenonCommand:Sendable,Equatable {
         case .surround(let s):try text(s);return "MS"+s
         case .channel(let s,let n):try text(s);guard s.allSatisfy({$0.isASCII && ($0.isLetter || $0.isNumber)}),(0...48).contains(n) else {throw DenonError.invalid("Invalid channel / level")};return "CV\(s) \((n+76)/2)"+((n+76)%2==0 ? "":"5")
         case .resetChannels:return "CVZRL"
+        case .soundMode(let n):guard (0...99).contains(n) else {throw DenonError.invalid("Invalid mode")};return "SetSoundModeList \(n)"
+        case .soundGenre(let n):guard (1...4).contains(n) else {throw DenonError.invalid("Invalid genre")};return "SetSoundMode \(n)"
+        case .quickSelect(let n):guard (1...4).contains(n) else {throw DenonError.invalid("Invalid quick select")};return "MSQUICK\(n)"
+        case .setting(let line):guard ReceiverSetting.accepts(line) else {throw DenonError.invalid("Invalid setting")};return line
+        case .speakers(let change):return try change.wire()
         }
     }
     public var interruptsMeasurement:Bool {switch self {case .mute(_,true),.power(_,false):return true;default:return false}}

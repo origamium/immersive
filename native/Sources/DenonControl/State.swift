@@ -61,7 +61,7 @@ public struct ReceiverState:Codable,Sendable {
         case "get_rename_source":
             let rename=Dictionary(cmd.nodes("functionrename/list").map{($0.string("name"),$0.string("rename"))},uniquingKeysWith:{$1})
             sources=sources.map {var source=$0;source.displayName=rename[source.name];return source}
-        case "get_sound_mode_list":genre=root.descendants("param").first{$0.attributes["name"]=="genrelist"}?.value;modes=root.nodes("cmd/list/list/value").map{ReceiverMode(name:$0.string("dispname"),selected:$0.string("selected")=="1",number:Int($0.string("listno")))}
+        case "get_sound_mode_list":genre=root.descendants("param").first{$0.attributes["name"]=="genrelist"}?.value;modes=root.nodes("cmd/list/list/value").filter{$0.string("selected") != "99"}.map{ReceiverMode(name:$0.string("dispname"),selected:$0.string("selected")=="1",number:Int($0.string("listno")))}
         case "get_surround_mode":surround=cmd.string("surround")
         case "get_friendly_name":friendlyName=cmd.string("friendlyname")
         case "get_input_signal","get_active_speaker":
