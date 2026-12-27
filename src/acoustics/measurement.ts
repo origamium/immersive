@@ -11,6 +11,7 @@ import {
   profileFor,
 } from "./playback";
 import {
+  assertAudible,
   describeSignal,
   hasSignal,
   type ReceiverPlaying,
@@ -133,14 +134,12 @@ async function sweep(
           reference: "FL",
           sweep: context.profile,
         }));
-      if (signal.aborted) throw new DOMException("停止しました", "AbortError");
+      signal.throwIfAborted();
       playback = await play(
         endpoint.id,
         id,
         `${speakerName(speaker)} · スイープ`,
-        {
-          beforeStart: record,
-        }
+        { signal, beforeStart: record }
       );
       say("測定しています");
       const start = performance.now(),
@@ -235,8 +234,7 @@ export async function runMeasurement(options: RunOptions): Promise<string[]> {
     Array.from({ length: passes }, (_, i) => ({ speaker, pass: i + 1 }))
   );
   const idle = await receiverPlaying().catch(() => null);
-  if (idle && !idle.on) throw new Error("AVアンプの電源が入っていません");
-  if (idle?.muted) throw new Error("AVアンプがミュートされています");
+  assertAudible(idle);
   // The receiver takes several seconds to list its setup. The first sweep does not wait for it.
   const setup = idle ? receiverSetup().catch(() => undefined) : undefined;
   const failures: string[] = [];

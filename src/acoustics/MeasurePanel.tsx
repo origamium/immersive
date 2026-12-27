@@ -87,7 +87,8 @@ export const withInput = (
 export async function playNoise(
   endpoint: string,
   speaker: string,
-  { profile }: MeasurementContext
+  { profile }: MeasurementContext,
+  signal: AbortSignal
 ): Promise<Playback> {
   const { startHz, endHz } = profileFor(speaker, profile);
   const asset = await makeSignal({
@@ -101,6 +102,7 @@ export async function playNoise(
     },
   });
   return play(endpoint, asset, `${speakerName(speaker)} · ピンクノイズ`, {
+    signal,
     loop: true,
   });
 }
@@ -456,7 +458,7 @@ export function MeasurePanel({ lab }: { lab: Lab }) {
       let playback: Playback | undefined;
       try {
         await session.start(input?.id ?? "", channel).catch(() => {});
-        playback = await playNoise(player.id, speaker, context);
+        playback = await playNoise(player.id, speaker, context, signal);
         for (;;) {
           await pause(1000, signal);
           if (playback.failure) throw new Error(playback.failure);

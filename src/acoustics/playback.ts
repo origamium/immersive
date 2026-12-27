@@ -53,31 +53,39 @@ export async function play(
   asset: string,
   title: string,
   {
+    signal,
     loop = false,
     beforeStart,
   }: {
+    /** Silences the TV at once, whatever else has to be put in order then. */
+    signal: AbortSignal;
     loop?: boolean;
     /** Runs once the TV is ready, right before the sound. */
     beforeStart?: () => Promise<void>;
-  } = {}
+  }
 ): Promise<Playback> {
   await native("stimulus.push", { id: asset, endpoint });
+  signal.throwIfAborted();
   const ready = await linkRequest<
     Omit<Playback, "stop" | "failure"> & { ready?: boolean }
   >(endpoint, "prepare", { kind: "acoustic", asset, title, loop });
   const timers: ReturnType<typeof setInterval>[] = [];
   const stop = async () => {
+    signal.removeEventListener("abort", stop);
     timers.forEach(clearInterval);
     await linkRequest(endpoint, "stop").catch(() => {});
   };
+  signal.addEventListener("abort", stop);
   try {
     if (!ready.ready) throw new Error("Apple TVが再生の準備をできませんでした");
     await beforeStart?.();
+    signal.throwIfAborted();
     const { playing } = await linkRequest<{ playing?: boolean }>(
       endpoint,
       "start"
     );
     if (!playing) throw new Error("Apple TVで再生が始まりませんでした");
+    signal.throwIfAborted();
   } catch (error) {
     await stop();
     throw error;

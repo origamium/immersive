@@ -123,7 +123,7 @@ export function LivePanel({ lab }: { lab: Lab }) {
         live.time = time;
         analyzer.current = live;
         if (source && player) {
-          playback = await playNoise(player.id, source, lab.context);
+          playback = await playNoise(player.id, source, lab.context, signal);
           await pause(2000, signal);
           // The noise repeats with the length of the spectrum at this rate.
           live.periodic = sampleRate === lab.context.profile.sampleRate;

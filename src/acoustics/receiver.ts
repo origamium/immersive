@@ -47,6 +47,12 @@ export const applyReceiverSetup = (changes: {
   levels?: Record<string, number>;
 }) => native<true>("avr.apply", changes);
 
+/** Throws when nothing would be heard from the receiver. */
+export function assertAudible(p: ReceiverPlaying | null) {
+  if (p && !p.on) throw new Error("AVアンプの電源が入っていません");
+  if (p?.muted) throw new Error("AVアンプがミュートされています");
+}
+
 export const hasSignal = (p: ReceiverPlaying) =>
   !!p.format && p.format !== "Unknown";
 

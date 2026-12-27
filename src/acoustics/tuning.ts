@@ -66,9 +66,7 @@ export async function tuneSubwoofer(options: {
       options.endpoint,
       asset,
       "サブウーファーの距離合わせ",
-      {
-        loop: true,
-      }
+      { signal, loop: true }
     );
     const problem = () => fault ?? playback?.failure;
     // The receiver mutes for a moment while it takes on the new signal.
