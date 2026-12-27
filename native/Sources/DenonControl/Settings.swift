@@ -22,7 +22,8 @@ public struct ReceiverSetting: Identifiable, Sendable {
     public let group: Group
     public let kind: Kind
     public let query: String
-    public var id: String { key }
+    /// Two entries can share a key: dialog level is a switch and a number.
+    public var id: String { title }
 
     init(_ key: String, _ title: String, _ group: Group, _ kind: Kind, query: String? = nil) {
         self.key = key
@@ -68,6 +69,8 @@ public struct ReceiverSetting: Identifiable, Sendable {
         .init("PSBAS ", "低音", .sound, .level(-6...6, step: 1, unit: "dB", .centered)),
         .init("PSTRE ", "高音", .sound, .level(-6...6, step: 1, unit: "dB", .centered)),
         .init("PSDEH ", "ダイアログエンハンサー", .sound, choices(["OFF": "オフ", "LOW": "弱", "MED": "中", "HIGH": "強"])),
+        .init("PSDIL ", "ダイアログレベル調整", .sound, .toggle),
+        .init("PSDIL ", "ダイアログレベル", .sound, .level(-12...12, step: 0.5, unit: "dB", .centered)),
         .init("PSRSTR ", "リストアラー", .sound, choices(["OFF": "オフ", "LOW": "弱", "MED": "中", "HI": "強"])),
         .init("PSGEQ ", "グラフィックEQ", .sound, .toggle),
         .init("PSDELAY ", "オーディオディレイ", .sound, .level(0...500, step: 1, unit: "ms", .digits(3))),
@@ -111,12 +114,8 @@ public struct ReceiverSetting: Identifiable, Sendable {
         .init("SSVCTZMALIM ", "音量の上限", .system, choices(["OFF": "なし", "060": "60", "070": "70", "080": "80"]), query: "SSVCTZMA ?"),
     ]
 
-    /// Dialog level is a switch and a number under one key, so it is the only setting with two entries for one query.
-    public static let dialogSwitch = ReceiverSetting("PSDIL ", "ダイアログレベル調整", .sound, .toggle)
-    public static let dialogLevel = ReceiverSetting("PSDIL ", "ダイアログレベル", .sound, .level(-12...12, step: 0.5, unit: "dB", .centered))
-
     static func accepts(_ wire: String) -> Bool {
-        (all + [dialogSwitch, dialogLevel]).contains { wire.hasPrefix($0.key) && $0.wire(String(wire.dropFirst($0.key.count))) == wire }
+        all.contains { wire.hasPrefix($0.key) && $0.wire(String(wire.dropFirst($0.key.count))) == wire }
     }
 }
 
@@ -264,8 +263,7 @@ public struct ReceiverSpeakerSetup: Codable, Equatable, Sendable {
 
 /// What the receiver has reported on its control port, newest value per setting.
 public struct ReceiverReport: Sendable {
-    public private(set) var values: [String: String] = [:]
-    public private(set) var dialogEnabled: Bool?
+    private var values: [String: String] = [:]
     public private(set) var speakers = ReceiverSpeakerSetup()
     /// Input channels as "front/surround/.LFE", e.g. "3/2/.1". Empty without a signal.
     public private(set) var inputFormat: String?
@@ -276,11 +274,14 @@ public struct ReceiverReport: Sendable {
 
     /// The receiver also repeats these by itself when the signal changes.
     public static let signalQueries = ["SSINFAISFOR ?", "SSINFSIGHDR ?"]
-    public static let queries = signalQueries + ReceiverSetting.all.map(\.query) + [ReceiverSetting.dialogLevel.query]
+    public static let queries = signalQueries + ReceiverSetting.all.map(\.query).reduce(into: []) { if $0.last != $1 { $0.append($1) } }
 
     private static let keys = ReceiverSetting.all.map(\.key).sorted { $0.count > $1.count }
 
-    public subscript(setting: ReceiverSetting) -> String? { values[setting.key] }
+    public subscript(setting: ReceiverSetting) -> String? {
+        if case .toggle = setting.kind { return values[setting.key + "?"] }
+        return values[setting.key]
+    }
 
     @discardableResult public mutating func apply(_ line: String) -> Bool {
         if speakers.apply(line) { return true }
@@ -293,13 +294,12 @@ public struct ReceiverReport: Sendable {
         if let format = text(after: "SSINFAISFOR") { inputFormat = format; return true }
         if let range = text(after: "SSINFSIGHDR I") { inputHDR = range; return true }
         if let range = text(after: "SSINFSIGHDR O") { outputHDR = range; return true }
-        if line.hasPrefix("PSDIL ") {
-            let token = String(line.dropFirst(6))
-            if ["ON", "OFF"].contains(token) { dialogEnabled = token == "ON" } else { values["PSDIL "] = token }
-            return true
-        }
         guard let key = Self.keys.first(where: { line.hasPrefix($0) }) else { return false }
-        values[key] = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
+        let token = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespaces)
+        let isSwitch = ["ON", "OFF"].contains(token)
+        if isSwitch { values[key + "?"] = token }
+        // The number under the same key stays valid while the switch changes.
+        if !isSwitch || key != "PSDIL " { values[key] = token }
         return true
     }
 }

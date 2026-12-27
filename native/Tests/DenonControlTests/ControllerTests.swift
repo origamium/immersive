@@ -109,7 +109,7 @@ final class ControllerTests:XCTestCase {
         feed.finish();for await line in stream {await box.add(line)}
         let report=await box.report
         for setting in ReceiverSetting.all {XCTAssertNotNil(report[setting].flatMap(setting.wire),setting.title)}
-        XCTAssertEqual(report[ReceiverSetting.all.first{$0.key=="PSBAS "}!],"52");XCTAssertEqual(report.dialogEnabled,false);XCTAssertEqual(report.inputFormat,"3/2/.1");XCTAssertEqual(report.inputHDR,"Dolby Vision")
+        XCTAssertEqual(report[ReceiverSetting.all.first{$0.key=="PSBAS "}!],"52");XCTAssertEqual(report.inputFormat,"3/2/.1");XCTAssertEqual(report.inputHDR,"Dolby Vision")
         XCTAssertEqual(report.speakers.crossovers["FRO"],80);XCTAssertEqual(report.speakers.sharedCrossover,100)
         XCTAssertEqual(report.speakers.installed.map(\.code),["FRO","CEN","SUA","SBK","FRH","TPM","RHE","SWF"]);XCTAssertEqual(report.speakers.installed.last?.channels,["SW"])
     }

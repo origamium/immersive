@@ -43,19 +43,20 @@ final class ProtocolTests:XCTestCase {
         XCTAssertThrowsError(try DenonCommand.source(1,"BD\rPWON").wire())
         XCTAssertThrowsError(try DenonCommand.channel("C",49).wire())
     }
+    private func setting(_ key:String)->ReceiverSetting {ReceiverSetting.all.first{$0.key==key}!}
     func testSettingsWriteWhatTheReceiverReports() throws {
-        func setting(_ key:String)->ReceiverSetting {ReceiverSetting.all.first{$0.key==key}!}
         XCTAssertEqual(setting("PSSWL ").number("485"),-1.5);XCTAssertEqual(setting("PSSWL ").token(-1.5),"485");XCTAssertEqual(setting("PSSWL ").wire("485"),"PSSWL 485")
         XCTAssertNil(setting("PSSWL ").wire("483"));XCTAssertNil(setting("PSSWL ").wire("63"));XCTAssertNil(setting("PSBAS ").wire("505"))
         XCTAssertEqual(setting("PSLFE ").number("07"),-7);XCTAssertEqual(setting("PSLFE ").token(0),"00");XCTAssertEqual(setting("PSDELAY ").wire("045"),"PSDELAY 045")
         XCTAssertNil(setting("PSMULTEQ:").wire("AUDYSSEY\rPWSTANDBY"));XCTAssertEqual(setting("PSMULTEQ:").query,"PSMULTEQ: ?")
-        XCTAssertEqual(Set(ReceiverSetting.all.map(\.key)).count,ReceiverSetting.all.count)
+        XCTAssertEqual(Set(ReceiverSetting.all.map(\.id)).count,ReceiverSetting.all.count);XCTAssertEqual(Set(ReceiverReport.queries).count,ReceiverReport.queries.count)
         XCTAssertEqual(try DenonCommand.setting("PSDIL 485").wire(),"PSDIL 485");XCTAssertThrowsError(try DenonCommand.setting("PWSTANDBY").wire());XCTAssertThrowsError(try DenonCommand.setting("PSDYNEQ ?").wire())
     }
     func testControlPortLines() throws {
         var report=ReceiverReport()
         for line in ["PSTONE CTRL OFF","PSDIL ON","PSDIL 485","PSCINEMA EQ.OFF","VSMONIAUTO","SLP028","SSVCTZMALIM 070","SSVCTZMAPON 30","SSINFAISFOR 3/4/.1","SSINFSIGHDR I --- ","SSINFSIGHDR O HDR10","SSSPCSBK 2SP","SSSPCSBK SMA","SSSPCFRO LAR","SSSPCSWF 1SP","SSCFR ALL","SSCFRALL 090","SSCFRSBK 080","SSCFR END","SSSDESTP 02M","SSSDESBL 0253","SSSDESB 0250","SSSDE END","SSLEVSBL 485","SSLEV END","MV455","PSXYZ ON"] {report.apply(line)}
-        XCTAssertEqual(report.values["PSTONE CTRL "],"OFF");XCTAssertEqual(report.values["PSDIL "],"485");XCTAssertEqual(report.dialogEnabled,true);XCTAssertEqual(report.values["SLP"],"028");XCTAssertEqual(report.values["SSVCTZMALIM "],"070")
+        XCTAssertEqual(report[setting("PSTONE CTRL ")],"OFF");XCTAssertEqual(report[setting("SLP")],"028");XCTAssertEqual(report[setting("SSVCTZMALIM ")],"070")
+        XCTAssertEqual(ReceiverSetting.all.filter{$0.key=="PSDIL "}.map{report[$0]},["ON","485"]);report.apply("PSDIL OFF");XCTAssertEqual(ReceiverSetting.all.filter{$0.key=="PSDIL "}.map{report[$0]},["OFF","485"])
         XCTAssertEqual(report.inputFormat,"3/4/.1");XCTAssertEqual(report.inputHDR,"");XCTAssertEqual(report.outputHDR,"HDR10")
         XCTAssertFalse(report.apply("MV455"));report.apply("SSINFAISFOR  / /.0");XCTAssertEqual(report.inputFormat,"")
         let speakers=report.speakers
