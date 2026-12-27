@@ -279,7 +279,7 @@ import SwiftUI
     private func asset(_ sha: String) -> URL? {
         guard sha.count == 64, sha.allSatisfy({ "0123456789abcdef".contains($0) }) else { return nil }
         return (try? FileManager.default.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil))?
-            .first { $0.deletingPathExtension().lastPathComponent == sha }
+            .first { $0.deletingPathExtension().lastPathComponent == sha && $0.pathExtension != "partial" }
     }
 
     private func beginUpload(_ body: [String: Any]) throws -> [String: Any] {
